@@ -23,6 +23,16 @@ router.patch(
                 });
             }
 
+            // Prevent admin from changing their own role
+            const currentUser = res.locals.user;
+
+            if (currentUser.id === userId) {
+                return res.status(403).json({
+                    success: false,
+                    message: "You cannot change your own role!",
+                });
+            }
+
             if (!["admin", "operator", "customer"].includes(role)) {
                 return res.status(400).json({
                     success: false,

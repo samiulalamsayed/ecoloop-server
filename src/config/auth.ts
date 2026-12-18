@@ -1,6 +1,8 @@
 import { betterAuth } from "better-auth";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { MongoClient } from "mongodb";
+import { admin as adminPlugin } from "better-auth/plugins";
+import { ac, admin, operator, customer } from "./permissions.js";
 
 const client = new MongoClient(process.env.MONGODB_ATLAS!);
 const db = client.db();
@@ -17,14 +19,16 @@ export const auth = betterAuth({
         enabled: true,
     },
 
-    user: {
-        additionalFields: {
-            role: {
-                type: "string",
-                required: true,
-                defaultValue: "customer",
-                input: false,
+    plugins: [
+        adminPlugin({
+            ac,
+            roles: {
+                admin,
+                operator,
+                customer,
             },
-        },
-    },
+            defaultRole: "customer",
+        }),
+    ],
+
 });

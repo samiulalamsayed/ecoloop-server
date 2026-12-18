@@ -1,0 +1,52 @@
+import { Router } from "express";
+import { fromNodeHeaders } from "better-auth/node";
+import { auth } from "../config/auth.js";
+import authMiddleware from "../middlewares/auth.middleware.js";
+import roleMiddleware from "../middlewares/role.middleware.js";
+
+const router = Router();
+
+// Change a user's role
+router.patch(
+    "/users/:userId/role",
+    authMiddleware,
+    roleMiddleware("admin"),
+    async (req, res, next) => {
+        try {
+            const { role } = req.body;
+            const userId = req.params.userId;
+
+            if (typeof userId !== "string") {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid user ID!",
+                });
+            }
+
+            if (!["admin", "operator", "customer"].includes(role)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid user role!",
+                });
+            }
+
+            const result = await auth.api.setRole({
+                body: {
+                    userId,
+                    role,
+                },
+                headers: fromNodeHeaders(req.headers),
+            });
+
+            res.status(200).json({
+                success: true,
+                message: "User role updated successfully!",
+                data: result,
+            });
+        } catch (error) {
+            next(error);
+        }
+    }
+);
+
+export default router;

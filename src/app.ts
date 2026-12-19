@@ -7,6 +7,7 @@ import userRouter from "./routes/user.routes.js";
 import adminRouter from "./routes/admin.routes.js";
 import wasteCategoryRouter from "./routes/waste-category.routes.js";
 import serviceAreaRouter from "./routes/service-area.routes.js";
+import wasteRequestRouter from "./routes/waste-request.routes.js";
 
 const app = express();
 
@@ -18,6 +19,7 @@ app.use("/api/users", userRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/waste-categories", wasteCategoryRouter);
 app.use("/api/service-areas", serviceAreaRouter);
+app.use("/api/waste-requests", wasteRequestRouter);
 
 app.get("/api/health", (req, res) => {
     res.status(200).json({

@@ -1,10 +1,10 @@
 import { Router } from "express";
-import authMiddleware from "../middlewares/auth.middleware.js";
+import jwtMiddleware from "../middlewares/jwt.middleware.js";
 
 const router = Router();
 
 // Get logged-in user's profile
-router.get("/me", authMiddleware, (req, res) => {
+router.get("/me", jwtMiddleware, (req, res) => {
     res.status(200).json({
         success: true,
         message: "User profile retrieved successfully!",

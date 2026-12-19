@@ -9,6 +9,12 @@ const serviceAreaSchema = new Schema(
             unique: true,
         },
 
+        city: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+
         description: {
             type: String,
             required: true,

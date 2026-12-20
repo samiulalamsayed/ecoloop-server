@@ -14,13 +14,74 @@ export const getAllWasteRequests = async (
     next: NextFunction
 ) => {
     try {
-        const requests = await WasteRequest.find()
-            .sort({ createdAt: -1 });
+        const {
+            search,
+            customerName,
+            status,
+            paymentStatus,
+            page = "1",
+            limit = "10",
+        } = req.query;
+
+        const currentPage = Math.max(1, Number(page) || 1);
+        const pageSize = Math.min(100, Math.max(1, Number(limit) || 10));
+
+        const filter: Record<string, any> = {};
+
+        // Search by Request Number
+        if (typeof search === "string" && search.trim()) {
+            filter.requestNumber = {
+                $regex: search.trim(),
+                $options: "i",
+            };
+        }
+
+        // Filter by Request Status
+        if (typeof status === "string" && status.trim()) {
+            filter.status = status.trim().toUpperCase();
+        }
+
+        // Filter by Payment Status
+        if (typeof paymentStatus === "string" && paymentStatus.trim()) {
+            filter.paymentStatus = paymentStatus.trim().toUpperCase();
+        }
+
+        // Search by Customer Name
+        if (typeof customerName === "string" && customerName.trim()) {
+            const result = await auth.api.listUsers({
+                query: {
+                    searchValue: customerName.trim(),
+                    searchField: "name",
+                    searchOperator: "contains",
+                    limit: 1000,
+                },
+                headers: fromNodeHeaders(req.headers),
+            });
+
+            const customerIds = result.users.map((user) => user.id);
+
+            filter.customer = {
+                $in: customerIds,
+            };
+        }
+
+        const totalRequests = await WasteRequest.countDocuments(filter);
+
+        const wasteRequests = await WasteRequest.find(filter)
+            .sort({ createdAt: -1 })
+            .skip((currentPage - 1) * pageSize)
+            .limit(pageSize);
 
         res.status(200).json({
             success: true,
-            message: "All waste requests retrieved successfully!",
-            data: requests,
+            message: "Waste requests retrieved successfully!",
+            pagination: {
+                currentPage,
+                totalPages: Math.ceil(totalRequests / pageSize),
+                totalRequests,
+                pageSize,
+            },
+            data: wasteRequests,
         });
     } catch (error) {
         next(error);

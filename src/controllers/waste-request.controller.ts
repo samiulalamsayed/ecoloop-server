@@ -384,3 +384,64 @@ export const approveWasteRequest = async (
         next(error);
     }
 };
+
+// Reject Customer waste request
+export const rejectWasteRequest = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const { id } = req.params;
+        const { rejectionReason } = req.body;
+
+        if (
+            typeof id !== "string" ||
+            !mongoose.Types.ObjectId.isValid(id)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid request ID!",
+            });
+        }
+
+        if (
+            typeof rejectionReason !== "string" ||
+            !rejectionReason.trim()
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Rejection reason is required!",
+            });
+        }
+
+        const wasteRequest = await WasteRequest.findById(id);
+
+        if (!wasteRequest) {
+            return res.status(404).json({
+                success: false,
+                message: "Waste request not found!",
+            });
+        }
+
+        if (wasteRequest.status !== "REQUESTED") {
+            return res.status(400).json({
+                success: false,
+                message: "Only requested waste collections can be rejected!",
+            });
+        }
+
+        wasteRequest.status = "REJECTED";
+        wasteRequest.rejectionReason = rejectionReason.trim();
+
+        await wasteRequest.save();
+
+        res.status(200).json({
+            success: true,
+            message: "Waste request rejected successfully!",
+            data: wasteRequest,
+        });
+    } catch (error) {
+        next(error);
+    }
+};

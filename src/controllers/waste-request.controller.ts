@@ -4,6 +4,28 @@ import mongoose from "mongoose";
 import WasteRequest from "../models/waste-request.model.js";
 import WasteCategory from "../models/waste-category.model.js";
 import ServiceArea from "../models/service-area.model.js";
+import { auth } from "../config/auth.js";
+import { fromNodeHeaders } from "better-auth/node";
+
+// Get All Waste Requests
+export const getAllWasteRequests = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const requests = await WasteRequest.find()
+            .sort({ createdAt: -1 });
+
+        res.status(200).json({
+            success: true,
+            message: "All waste requests retrieved successfully!",
+            data: requests,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
 
 // Generate Unique Request Number
 const generateRequestNumber = () => {
@@ -273,6 +295,89 @@ export const cancelMyWasteRequest = async (
         res.status(200).json({
             success: true,
             message: "Waste request cancelled successfully!",
+            data: wasteRequest,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// Approve customer Waste Request
+export const approveWasteRequest = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const { id } = req.params;
+        const { operatorId } = req.body;
+
+        if (
+            typeof id !== "string" ||
+            !mongoose.Types.ObjectId.isValid(id)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid request ID!",
+            });
+        }
+
+        if (
+            typeof operatorId !== "string" ||
+            !mongoose.Types.ObjectId.isValid(operatorId)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Valid operator ID is required!",
+            });
+        }
+
+        const wasteRequest = await WasteRequest.findById(id);
+
+        if (!wasteRequest) {
+            return res.status(404).json({
+                success: false,
+                message: "Waste request not found!",
+            });
+        }
+
+        if (wasteRequest.status !== "REQUESTED") {
+            return res.status(400).json({
+                success: false,
+                message: "Only requested waste collections can be approved!",
+            });
+        }
+
+        const operator = await auth.api.listUsers({
+            query: {
+                filterField: "id",
+                filterValue: operatorId,
+                limit: 1,
+            },
+            headers: fromNodeHeaders(req.headers),
+        });
+
+        const selectedOperator = operator.users[0];
+
+        if (
+            !selectedOperator ||
+            selectedOperator.role !== "operator" ||
+            selectedOperator.banned
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Active operator not found!",
+            });
+        }
+
+        wasteRequest.assignedOperator = operatorId;
+        wasteRequest.status = "APPROVED";
+
+        await wasteRequest.save();
+
+        res.status(200).json({
+            success: true,
+            message: "Waste request approved and operator assigned successfully!",
             data: wasteRequest,
         });
     } catch (error) {

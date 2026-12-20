@@ -3,8 +3,26 @@ import { fromNodeHeaders } from "better-auth/node";
 import { auth } from "../config/auth.js";
 import authMiddleware from "../middlewares/auth.middleware.js";
 import roleMiddleware from "../middlewares/role.middleware.js";
+import { getAllWasteRequests, approveWasteRequest, } from "../controllers/waste-request.controller.js";
+
 
 const router = Router();
+
+// Get all waste requests
+router.get(
+    "/waste-requests",
+    authMiddleware,
+    roleMiddleware("admin"),
+    getAllWasteRequests
+);
+
+// Approve waste request and assign operator
+router.patch(
+    "/waste-requests/:id/approve",
+    authMiddleware,
+    roleMiddleware("admin"),
+    approveWasteRequest
+);
 
 // Change a user's role
 router.patch(

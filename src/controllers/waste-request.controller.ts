@@ -6,6 +6,7 @@ import WasteCategory from "../models/waste-category.model.js";
 import ServiceArea from "../models/service-area.model.js";
 import { auth } from "../config/auth.js";
 import { fromNodeHeaders } from "better-auth/node";
+import Operator from "../models/operator.model.js";
 
 // Get All Waste Requests
 export const getAllWasteRequests = async (
@@ -428,6 +429,18 @@ export const approveWasteRequest = async (
             return res.status(400).json({
                 success: false,
                 message: "Active operator not found!",
+            });
+        }
+
+        const activeOperator = await Operator.findOne({
+            userId: operatorId,
+            isActive: true,
+        });
+
+        if (!activeOperator) {
+            return res.status(400).json({
+                success: false,
+                message: "Operator is inactive or not registered!",
             });
         }
 

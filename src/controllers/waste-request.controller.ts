@@ -543,3 +543,76 @@ export const getMyAssignedRequests = async (
         next(error);
     }
 };
+
+// Schedule Waste Pickup
+export const scheduleWastePickup = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const { id } = req.params;
+        const { scheduledPickupDate, scheduledTimeSlot } = req.body;
+
+        const operatorId = res.locals.user.id;
+
+        if (
+            typeof id !== "string" ||
+            !mongoose.Types.ObjectId.isValid(id)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid request ID!",
+            });
+        }
+
+        if (!scheduledPickupDate || !scheduledTimeSlot) {
+            return res.status(400).json({
+                success: false,
+                message: "Pickup date and time slot are required!",
+            });
+        }
+
+        const pickupDate = new Date(scheduledPickupDate);
+
+        if (Number.isNaN(pickupDate.getTime())) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid pickup date!",
+            });
+        }
+
+        const wasteRequest = await WasteRequest.findOne({
+            _id: id,
+            assignedOperator: operatorId,
+        });
+
+        if (!wasteRequest) {
+            return res.status(404).json({
+                success: false,
+                message: "Assigned waste request not found!",
+            });
+        }
+
+        if (wasteRequest.status !== "APPROVED") {
+            return res.status(400).json({
+                success: false,
+                message: "Only approved requests can be scheduled!",
+            });
+        }
+
+        wasteRequest.scheduledPickupDate = pickupDate;
+        wasteRequest.scheduledTimeSlot = scheduledTimeSlot.trim();
+        wasteRequest.status = "SCHEDULED";
+
+        await wasteRequest.save();
+
+        res.status(200).json({
+            success: true,
+            message: "Waste pickup scheduled successfully!",
+            data: wasteRequest,
+        });
+    } catch (error) {
+        next(error);
+    }
+};

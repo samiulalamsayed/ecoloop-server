@@ -13,6 +13,7 @@ import {
 
 import {
     getMyAssignedRequests,
+    scheduleWastePickup,
 } from "../controllers/waste-request.controller.js";
 
 const router = Router();
@@ -23,6 +24,14 @@ router.get(
     jwtMiddleware,
     roleMiddleware("operator"),
     getMyAssignedRequests
+);
+
+// Schedule Waste Pickup
+router.patch(
+    "/my-requests/:id/schedule",
+    jwtMiddleware,
+    roleMiddleware("operator"),
+    scheduleWastePickup
 );
 
 // Get Operator list

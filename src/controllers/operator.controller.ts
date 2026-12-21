@@ -3,6 +3,7 @@ import { auth } from "../config/auth.js";
 import { fromNodeHeaders } from "better-auth/node";
 import Operator from "../models/operator.model.js";
 import mongoose from "mongoose";
+import WasteRequest from "../models/waste-request.model.js";
 
 export const createOperator = async (
     req: Request,
@@ -244,6 +245,95 @@ export const toggleOperatorStatus = async (
             success: true,
             message: `Operator ${isActive ? "activated" : "deactivated"} successfully!`,
             data: operator,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// Delete Operator
+export const deleteOperator = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const { id } = req.params;
+
+        if (
+            typeof id !== "string" ||
+            !mongoose.Types.ObjectId.isValid(id)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid operator ID!",
+            });
+        }
+
+        const operator = await Operator.findById(id);
+
+        if (!operator) {
+            return res.status(404).json({
+                success: false,
+                message: "Operator not found!",
+            });
+        }
+
+        // Check collection records
+        const collectionExists = await WasteRequest.exists({
+            assignedOperator: operator.userId,
+            status: {
+                $in: [
+                    "COLLECTED",
+                    "AWAITING_PAYMENT",
+                    "PAID",
+                    "COMPLETED",
+                ],
+            },
+        });
+
+        if (collectionExists) {
+            operator.isActive = false;
+            await operator.save();
+
+            return res.status(200).json({
+                success: true,
+                message:
+                    "Operator has collection records. Operator deactivated instead of deleting.",
+                data: operator,
+            });
+        }
+
+        // Prevent deletion if requests are still assigned
+        const assignedRequests = await WasteRequest.exists({
+            assignedOperator: operator.userId,
+            status: {
+                $nin: ["CANCELLED", "REJECTED"],
+            },
+        });
+
+        if (assignedRequests) {
+            return res.status(400).json({
+                success: false,
+                message:
+                    "Please reassign or cancel assigned requests before deleting this operator!",
+            });
+        }
+
+        // Remove Better Auth user
+        await auth.api.removeUser({
+            body: {
+                userId: operator.userId,
+            },
+            headers: fromNodeHeaders(req.headers),
+        });
+
+        // Remove Operator record
+        await Operator.findByIdAndDelete(id);
+
+        res.status(200).json({
+            success: true,
+            message: "Operator deleted successfully!",
         });
     } catch (error) {
         next(error);

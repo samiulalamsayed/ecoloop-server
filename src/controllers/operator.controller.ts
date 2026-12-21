@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import { auth } from "../config/auth.js";
 import { fromNodeHeaders } from "better-auth/node";
 import Operator from "../models/operator.model.js";
+import mongoose from "mongoose";
 
 export const createOperator = async (
     req: Request,
@@ -73,6 +74,43 @@ export const getAllOperators = async (
             message: "Operators retrieved successfully!",
             totalOperators: operators.length,
             data: operators,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const getSingleOperator = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const { id } = req.params;
+
+        if (
+            typeof id !== "string" ||
+            !mongoose.Types.ObjectId.isValid(id)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid operator ID!",
+            });
+        }
+
+        const operator = await Operator.findById(id);
+
+        if (!operator) {
+            return res.status(404).json({
+                success: false,
+                message: "Operator not found!",
+            });
+        }
+
+        res.status(200).json({
+            success: true,
+            message: "Operator retrieved successfully!",
+            data: operator,
         });
     } catch (error) {
         next(error);

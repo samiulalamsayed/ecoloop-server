@@ -57,3 +57,24 @@ export const createOperator = async (
         next(error);
     }
 };
+
+export const getAllOperators = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const operators = await Operator.find().sort({
+            createdAt: -1,
+        });
+
+        res.status(200).json({
+            success: true,
+            message: "Operators retrieved successfully!",
+            totalOperators: operators.length,
+            data: operators,
+        });
+    } catch (error) {
+        next(error);
+    }
+};

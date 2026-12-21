@@ -616,3 +616,139 @@ export const scheduleWastePickup = async (
         next(error);
     }
 };
+
+// Record Waste Collection
+export const recordWasteCollection = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const { id } = req.params;
+        const { items, collectionProof, collectionNotes } = req.body;
+
+        const operatorId = res.locals.user.id;
+
+        if (
+            typeof id !== "string" ||
+            !mongoose.Types.ObjectId.isValid(id)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid request ID!",
+            });
+        }
+
+        if (!Array.isArray(items) || items.length === 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Actual weight for each category is required!",
+            });
+        }
+
+        if (
+            collectionProof !== undefined &&
+            typeof collectionProof !== "string"
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid collection proof!",
+            });
+        }
+
+        if (
+            collectionNotes !== undefined &&
+            typeof collectionNotes !== "string"
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid collection notes!",
+            });
+        }
+
+        const wasteRequest = await WasteRequest.findOne({
+            _id: id,
+            assignedOperator: operatorId,
+        });
+
+        if (!wasteRequest) {
+            return res.status(404).json({
+                success: false,
+                message: "Assigned waste request not found!",
+            });
+        }
+
+        if (wasteRequest.status !== "SCHEDULED") {
+            return res.status(400).json({
+                success: false,
+                message: "Only scheduled requests can be collected!",
+            });
+        }
+
+        // Validate actual weight for every selected category
+        if (items.length !== wasteRequest.items.length) {
+            return res.status(400).json({
+                success: false,
+                message: "Actual weight must be provided for every selected category!",
+            });
+        }
+
+        const submittedCategories = new Set<string>();
+
+        for (const item of items) {
+            if (
+                !item ||
+                typeof item.category !== "string" ||
+                !mongoose.Types.ObjectId.isValid(item.category) ||
+                typeof item.actualWeight !== "number" ||
+                !Number.isFinite(item.actualWeight) ||
+                item.actualWeight < 0
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid category or actual weight!",
+                });
+            }
+
+            if (submittedCategories.has(item.category)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Duplicate waste category found!",
+                });
+            }
+
+            submittedCategories.add(item.category);
+        }
+
+        for (const requestItem of wasteRequest.items) {
+            const submittedItem = items.find(
+                (item) =>
+                    item.category === requestItem.category.toString()
+            );
+
+            if (!submittedItem) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Actual weight is missing for a selected category!",
+                });
+            }
+
+            requestItem.actualWeight = submittedItem.actualWeight;
+        }
+
+        wasteRequest.collectionProof = collectionProof?.trim() || undefined;
+        wasteRequest.collectionNotes = collectionNotes?.trim() || undefined;
+        wasteRequest.collectionDate = new Date();
+        wasteRequest.status = "COLLECTED";
+
+        await wasteRequest.save();
+
+        res.status(200).json({
+            success: true,
+            message: "Waste collection recorded successfully!",
+            data: wasteRequest,
+        });
+    } catch (error) {
+        next(error);
+    }
+};

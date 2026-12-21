@@ -200,3 +200,52 @@ export const updateOperator = async (
         next(error);
     }
 };
+
+// Activate / Deactivate Operator
+export const toggleOperatorStatus = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const { id } = req.params;
+        const { isActive } = req.body;
+
+        if (
+            typeof id !== "string" ||
+            !mongoose.Types.ObjectId.isValid(id)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid operator ID!",
+            });
+        }
+
+        if (typeof isActive !== "boolean") {
+            return res.status(400).json({
+                success: false,
+                message: "isActive must be a boolean value!",
+            });
+        }
+
+        const operator = await Operator.findById(id);
+
+        if (!operator) {
+            return res.status(404).json({
+                success: false,
+                message: "Operator not found!",
+            });
+        }
+
+        operator.isActive = isActive;
+        await operator.save();
+
+        res.status(200).json({
+            success: true,
+            message: `Operator ${isActive ? "activated" : "deactivated"} successfully!`,
+            data: operator,
+        });
+    } catch (error) {
+        next(error);
+    }
+};

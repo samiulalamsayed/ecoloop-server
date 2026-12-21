@@ -519,3 +519,27 @@ export const rejectWasteRequest = async (
         next(error);
     }
 };
+
+// Get Operator's Assigned Waste Requests
+export const getMyAssignedRequests = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const operatorId = res.locals.user.id;
+
+        const wasteRequests = await WasteRequest.find({
+            assignedOperator: operatorId,
+        }).sort({ createdAt: -1 });
+
+        res.status(200).json({
+            success: true,
+            message: "Assigned waste requests retrieved successfully!",
+            totalRequests: wasteRequests.length,
+            data: wasteRequests,
+        });
+    } catch (error) {
+        next(error);
+    }
+};

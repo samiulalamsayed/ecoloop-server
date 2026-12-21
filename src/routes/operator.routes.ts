@@ -1,11 +1,29 @@
 import { Router } from "express";
 import authMiddleware from "../middlewares/auth.middleware.js";
 import roleMiddleware from "../middlewares/role.middleware.js";
+import jwtMiddleware from "../middlewares/jwt.middleware.js";
 import {
-    createOperator, getAllOperators, getSingleOperator, updateOperator, toggleOperatorStatus, deleteOperator,
+    createOperator,
+    getAllOperators,
+    getSingleOperator,
+    updateOperator,
+    toggleOperatorStatus,
+    deleteOperator,
 } from "../controllers/operator.controller.js";
 
+import {
+    getMyAssignedRequests,
+} from "../controllers/waste-request.controller.js";
+
 const router = Router();
+
+// Get Operator's Assigned Requests
+router.get(
+    "/my-requests",
+    jwtMiddleware,
+    roleMiddleware("operator"),
+    getMyAssignedRequests
+);
 
 // Get Operator list
 router.get(

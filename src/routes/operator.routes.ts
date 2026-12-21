@@ -1,7 +1,7 @@
 import { Router } from "express";
 import authMiddleware from "../middlewares/auth.middleware.js";
 import roleMiddleware from "../middlewares/role.middleware.js";
-import { createOperator, getAllOperators, getSingleOperator, } from "../controllers/operator.controller.js";
+import { createOperator, getAllOperators, getSingleOperator, updateOperator, } from "../controllers/operator.controller.js";
 
 const router = Router();
 
@@ -19,6 +19,14 @@ router.get(
     authMiddleware,
     roleMiddleware("admin"),
     getSingleOperator
+);
+
+// Update Operator Information
+router.patch(
+    "/:id",
+    authMiddleware,
+    roleMiddleware("admin"),
+    updateOperator
 );
 
 // Create operator (Admin only)

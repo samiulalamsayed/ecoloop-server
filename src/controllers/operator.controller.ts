@@ -116,3 +116,87 @@ export const getSingleOperator = async (
         next(error);
     }
 };
+
+// Update Operator Information
+export const updateOperator = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const { id } = req.params;
+        const { fullName, email, phoneNumber } = req.body;
+
+        if (
+            typeof id !== "string" ||
+            !mongoose.Types.ObjectId.isValid(id)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid operator ID!",
+            });
+        }
+
+        if (
+            typeof fullName !== "string" ||
+            !fullName.trim() ||
+            typeof email !== "string" ||
+            !email.trim() ||
+            typeof phoneNumber !== "string" ||
+            !phoneNumber.trim()
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Full name, email and phone number are required!",
+            });
+        }
+
+        const operator = await Operator.findById(id);
+
+        if (!operator) {
+            return res.status(404).json({
+                success: false,
+                message: "Operator not found!",
+            });
+        }
+
+        const normalizedEmail = email.trim().toLowerCase();
+
+        const existingOperator = await Operator.findOne({
+            email: normalizedEmail,
+            _id: { $ne: id },
+        });
+
+        if (existingOperator) {
+            return res.status(409).json({
+                success: false,
+                message: "Email is already in use!",
+            });
+        }
+
+        await auth.api.adminUpdateUser({
+            body: {
+                userId: operator.userId,
+                data: {
+                    name: fullName.trim(),
+                    email: normalizedEmail,
+                },
+            },
+            headers: fromNodeHeaders(req.headers),
+        });
+
+        operator.fullName = fullName.trim();
+        operator.email = normalizedEmail;
+        operator.phoneNumber = phoneNumber.trim();
+
+        await operator.save();
+
+        res.status(200).json({
+            success: true,
+            message: "Operator updated successfully!",
+            data: operator,
+        });
+    } catch (error) {
+        next(error);
+    }
+};

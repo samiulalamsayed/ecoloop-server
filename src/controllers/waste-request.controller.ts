@@ -739,7 +739,16 @@ export const recordWasteCollection = async (
         wasteRequest.collectionProof = collectionProof?.trim() || undefined;
         wasteRequest.collectionNotes = collectionNotes?.trim() || undefined;
         wasteRequest.collectionDate = new Date();
-        wasteRequest.status = "COLLECTED";
+
+        const finalFee = wasteRequest.items.reduce(
+            (total, item) => {
+                return total + (item.actualWeight! * item.pricePerKg);
+            },
+            0
+        );
+
+        wasteRequest.finalFee = Number(finalFee.toFixed(2));
+        wasteRequest.status = "AWAITING_PAYMENT";
 
         await wasteRequest.save();
 

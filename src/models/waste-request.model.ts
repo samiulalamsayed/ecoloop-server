@@ -37,6 +37,33 @@ const wasteRequestItemSchema = new Schema(
         image: {
             type: String,
         },
+
+        // Recycling Information
+        recyclableWeight: {
+            type: Number,
+            min: 0,
+        },
+
+        nonRecyclableWeight: {
+            type: Number,
+            min: 0,
+        },
+
+        recyclingCenter: {
+            type: Schema.Types.ObjectId,
+            ref: "RecyclingCenter",
+        },
+
+        processingNotes: {
+            type: String,
+            trim: true,
+        },
+
+        processingStatus: {
+            type: String,
+            enum: ["PENDING", "PROCESSED"],
+            default: "PENDING",
+        },
     },
     {
         _id: false,

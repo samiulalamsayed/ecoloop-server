@@ -533,11 +533,75 @@ export const getMyAssignedRequests = async (
             assignedOperator: operatorId,
         }).sort({ createdAt: -1 });
 
+        const customerIds = [
+            ...new Set(
+                wasteRequests.map((request) => request.customer)
+            ),
+        ];
+
+        const userCollection =
+            mongoose.connection.db?.collection("user");
+
+        if (!userCollection) {
+            throw new Error("Better Auth user collection not found!");
+        }
+
+        // Convert valid IDs to MongoDB ObjectIds
+        const objectIds = customerIds
+            .filter((id) => mongoose.Types.ObjectId.isValid(id))
+            .map((id) => new mongoose.Types.ObjectId(id));
+
+        // Search using both String and ObjectId
+        const users = await userCollection
+            .find({
+                $or: [
+                    {
+                        _id: {
+                            $in: customerIds,
+                        },
+                    },
+                    {
+                        _id: {
+                            $in: objectIds,
+                        },
+                    },
+                ],
+            } as any)
+            .project({
+                name: 1,
+                email: 1,
+                phoneNumber: 1,
+            })
+            .toArray();
+
+        console.log("Matched Customers:", users);
+
+        const userMap = new Map(
+            users.map((user) => [
+                String(user._id),
+                {
+                    name: user.name,
+                    email: user.email,
+                    phoneNumber: user.phoneNumber,
+                },
+            ])
+        );
+
+        const populatedRequests = wasteRequests.map((request) => {
+            const requestData = request.toObject();
+
+            return {
+                ...requestData,
+                customer:
+                    userMap.get(String(request.customer)) || null,
+            };
+        });
+
         res.status(200).json({
             success: true,
             message: "Assigned waste requests retrieved successfully!",
-            totalRequests: wasteRequests.length,
-            data: wasteRequests,
+            totalRequests: populatedRequests.length,
+            data: populatedRequests,
         });
     } catch (error) {
         next(error);

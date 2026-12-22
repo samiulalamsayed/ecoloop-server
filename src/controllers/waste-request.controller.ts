@@ -106,16 +106,19 @@ export const createWasteRequest = async (
         const {
             items,
             pickupAddress,
+            contactPhone,
             city,
             preferredPickupDate,
             preferredTimeSlot,
             additionalInstructions,
         } = req.body;
 
+        // Validate required information
         if (
             !Array.isArray(items) ||
             items.length === 0 ||
             !pickupAddress ||
+            !contactPhone ||
             !city ||
             !preferredPickupDate ||
             !preferredTimeSlot
@@ -123,6 +126,16 @@ export const createWasteRequest = async (
             return res.status(400).json({
                 success: false,
                 message: "Please provide all required request information!",
+            });
+        }
+
+        // Validate contact phone number
+        const normalizedPhone = String(contactPhone).trim();
+
+        if (!/^01[3-9]\d{8}$/.test(normalizedPhone)) {
+            return res.status(400).json({
+                success: false,
+                message: "Please provide a valid Bangladeshi mobile number!",
             });
         }
 
@@ -152,7 +165,7 @@ export const createWasteRequest = async (
             });
         }
 
-        // Validate and prepare selected waste categories
+        // Validate selected waste categories
         const categoryIds = items.map((item: any) => item.category);
 
         if (
@@ -187,6 +200,7 @@ export const createWasteRequest = async (
             });
         }
 
+        // Calculate estimated fee and prepare request items
         let estimatedFee = 0;
 
         const requestItems = items.map((item: any) => {
@@ -200,7 +214,9 @@ export const createWasteRequest = async (
                 !Number.isFinite(estimatedWeight) ||
                 estimatedWeight <= 0
             ) {
-                throw new Error("Estimated weight must be greater than zero!");
+                throw new Error(
+                    "Estimated weight must be greater than zero!"
+                );
             }
 
             const pricePerKg = category!.pricePerKg;
@@ -223,6 +239,7 @@ export const createWasteRequest = async (
             customer: user.id,
             items: requestItems,
             pickupAddress,
+            contactPhone: normalizedPhone,
             city: serviceArea.name,
             preferredPickupDate: pickupDate,
             preferredTimeSlot,
@@ -232,7 +249,7 @@ export const createWasteRequest = async (
             paymentStatus: "UNPAID",
         });
 
-        res.status(201).json({
+        return res.status(201).json({
             success: true,
             message: "Waste collection request created successfully!",
             data: wasteRequest,

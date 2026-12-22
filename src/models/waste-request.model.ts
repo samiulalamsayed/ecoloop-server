@@ -97,6 +97,12 @@ const wasteRequestSchema = new Schema(
             required: true,
         },
 
+        contactPhone: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+
         city: {
             type: String,
             required: true,

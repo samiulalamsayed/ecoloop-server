@@ -2,6 +2,7 @@ import { Router } from "express";
 import authMiddleware from "../middlewares/auth.middleware.js";
 import roleMiddleware from "../middlewares/role.middleware.js";
 import jwtMiddleware from "../middlewares/jwt.middleware.js";
+import upload from "../middlewares/upload.middleware.js";
 import {
     createOperator,
     getAllOperators,
@@ -15,6 +16,7 @@ import {
     getMyAssignedRequests,
     scheduleWastePickup,
     recordWasteCollection,
+    uploadCollectionProof,
 } from "../controllers/waste-request.controller.js";
 
 const router = Router();
@@ -33,6 +35,15 @@ router.patch(
     jwtMiddleware,
     roleMiddleware("operator"),
     scheduleWastePickup
+);
+
+// Upload Collection Proof Image
+router.post(
+    "/my-requests/:id/collection-proof",
+    jwtMiddleware,
+    roleMiddleware("operator"),
+    upload.single("image"),
+    uploadCollectionProof
 );
 
 // Record Waste Collection

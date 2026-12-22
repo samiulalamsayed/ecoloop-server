@@ -7,6 +7,7 @@ import ServiceArea from "../models/service-area.model.js";
 import { auth } from "../config/auth.js";
 import { fromNodeHeaders } from "better-auth/node";
 import Operator from "../models/operator.model.js";
+import cloudinary from "../config/cloudinary.js";
 
 // Get All Waste Requests
 export const getAllWasteRequests = async (
@@ -840,5 +841,76 @@ export const recordWasteCollection = async (
         });
     } catch (error) {
         next(error);
+    }
+};
+
+// Upload Collection Proof Image
+export const uploadCollectionProof = async (
+    req: Request,
+    res: Response
+) => {
+    try {
+        const { id } = req.params;
+        const operatorId = res.locals.user.id;
+
+        // Check uploaded image
+        if (!req.file) {
+            return res.status(400).json({
+                success: false,
+                message: "Collection proof image is required!",
+            });
+        }
+
+        // Find assigned waste request
+        const wasteRequest = await WasteRequest.findOne({
+            _id: id,
+            assignedOperator: operatorId,
+        });
+
+        if (!wasteRequest) {
+            return res.status(404).json({
+                success: false,
+                message: "Assigned waste request not found!",
+            });
+        }
+
+        // Allow upload only for scheduled requests
+        if (wasteRequest.status !== "SCHEDULED") {
+            return res.status(400).json({
+                success: false,
+                message: "Collection proof can only be uploaded for scheduled requests!",
+            });
+        }
+
+        // Convert image buffer to Base64
+        const imageBase64 = `data:${req.file.mimetype};base64,${req.file.buffer.toString("base64")}`;
+
+        // Upload image to Cloudinary
+        const uploadedImage = await cloudinary.uploader.upload(
+            imageBase64,
+            {
+                folder: "ecoloop/collection-proofs",
+                resource_type: "image",
+            }
+        );
+
+        // Save image URL
+        wasteRequest.collectionProof = uploadedImage.secure_url;
+        await wasteRequest.save();
+
+        return res.status(200).json({
+            success: true,
+            message: "Collection proof uploaded successfully!",
+            data: {
+                collectionProof: uploadedImage.secure_url,
+            },
+        });
+    } catch (error) {
+        console.error("Collection Proof Upload Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to upload collection proof image!",
+        });
     }
 };

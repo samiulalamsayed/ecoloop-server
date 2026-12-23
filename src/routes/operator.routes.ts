@@ -78,14 +78,6 @@ router.patch(
     updateOperator
 );
 
-// Update Operator
-router.patch(
-    "/:id",
-    authMiddleware,
-    roleMiddleware("admin"),
-    updateOperator
-);
-
 // Activate / Deactivate Operator
 router.patch(
     "/:id/status",

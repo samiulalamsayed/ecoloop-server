@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
-import { auth } from "../config/auth.js";
+import { auth, db } from "../config/auth.js";
 import { fromNodeHeaders } from "better-auth/node";
 import Operator from "../models/operator.model.js";
 import mongoose from "mongoose";
@@ -60,27 +60,82 @@ export const createOperator = async (
     }
 };
 
+// Get All Operators with Search, Filter, Sorting & Pagination
 export const getAllOperators = async (
     req: Request,
     res: Response,
     next: NextFunction
 ) => {
     try {
-        const operators = await Operator.find().sort({
-            createdAt: -1,
-        });
+        const {
+            search = "",
+            status = "all",
+            sortBy = "createdAt",
+            sortOrder = "desc",
+            page = "1",
+            limit = "10",
+        } = req.query;
+
+        const currentPage = Math.max(1, Number(page) || 1);
+        const perPage = Math.max(1, Number(limit) || 10);
+        const skip = (currentPage - 1) * perPage;
+
+        const query: Record<string, unknown> = {};
+
+        // Search by name, email and phone number
+        if (typeof search === "string" && search.trim()) {
+            query.$or = [
+                { fullName: { $regex: search.trim(), $options: "i" } },
+                { email: { $regex: search.trim(), $options: "i" } },
+                { phoneNumber: { $regex: search.trim(), $options: "i" } },
+            ];
+        }
+
+        // Filter by operator status
+        if (status === "active") {
+            query.isActive = true;
+        } else if (status === "inactive") {
+            query.isActive = false;
+        }
+
+        // Sorting
+        const allowedSortFields = ["createdAt", "fullName", "email"];
+        const selectedSortField =
+            typeof sortBy === "string" &&
+                allowedSortFields.includes(sortBy)
+                ? sortBy
+                : "createdAt";
+
+        const sortDirection = sortOrder === "asc" ? 1 : -1;
+
+        const [operators, totalOperators] = await Promise.all([
+            Operator.find(query)
+                .sort({ [selectedSortField]: sortDirection })
+                .skip(skip)
+                .limit(perPage),
+
+            Operator.countDocuments(query),
+        ]);
 
         res.status(200).json({
             success: true,
             message: "Operators retrieved successfully!",
-            totalOperators: operators.length,
             data: operators,
+            pagination: {
+                currentPage,
+                perPage,
+                totalOperators,
+                totalPages: Math.ceil(totalOperators / perPage),
+                hasNextPage: currentPage * perPage < totalOperators,
+                hasPrevPage: currentPage > 1,
+            },
         });
     } catch (error) {
         next(error);
     }
 };
 
+// Get Single Operator with Assigned Requests & Statistics
 export const getSingleOperator = async (
     req: Request,
     res: Response,
@@ -108,10 +163,119 @@ export const getSingleOperator = async (
             });
         }
 
+        // Get all assigned collection requests
+        const assignedRequests = await WasteRequest.find({
+            assignedOperator: operator.userId,
+        }).sort({ createdAt: -1 });
+
+        // Get Customer information from Better Auth user collection
+        const customerIds = [
+            ...new Set(assignedRequests.map((request) => request.customer)),
+        ];
+
+        const customers = await db.collection("user").aggregate([
+            {
+                $match: {
+                    $or: [
+                        { id: { $in: customerIds } },
+                        {
+                            $expr: {
+                                $in: [{ $toString: "$_id" }, customerIds],
+                            },
+                        },
+                    ],
+                },
+            },
+            {
+                $project: {
+                    name: 1,
+                    email: 1,
+                },
+            },
+        ]).toArray();
+
+        const customerMap = new Map(
+            customers.map((customer) => [
+                customer._id.toString(),
+                {
+                    name: customer.name,
+                    email: customer.email,
+                },
+            ])
+        );
+
+        const requestsWithCustomerDetails = assignedRequests.map((request) => ({
+            ...request.toObject(),
+            customerDetails: customerMap.get(request.customer) || {
+                name: "Unknown Customer",
+                email: "",
+            },
+        }));
+
+        // Calculate operator statistics
+        const statistics = await WasteRequest.aggregate([
+            {
+                $match: {
+                    assignedOperator: operator.userId,
+                },
+            },
+            {
+                $group: {
+                    _id: null,
+
+                    totalAssignedRequests: { $sum: 1 },
+
+                    completedRequests: {
+                        $sum: {
+                            $cond: [
+                                { $eq: ["$status", "COMPLETED"] },
+                                1,
+                                0,
+                            ],
+                        },
+                    },
+
+                    totalWasteCollected: {
+                        $sum: {
+                            $sum: "$items.actualWeight",
+                        },
+                    },
+
+                    totalRecycledWaste: {
+                        $sum: {
+                            $sum: "$items.recyclableWeight",
+                        },
+                    },
+
+                    totalRevenue: {
+                        $sum: {
+                            $cond: [
+                                { $eq: ["$paymentStatus", "PAID"] },
+                                { $ifNull: ["$finalFee", 0] },
+                                0,
+                            ],
+                        },
+                    },
+                },
+            },
+        ]);
+
+        const operatorStatistics = statistics[0] || {
+            totalAssignedRequests: 0,
+            completedRequests: 0,
+            totalWasteCollected: 0,
+            totalRecycledWaste: 0,
+            totalRevenue: 0,
+        };
+
         res.status(200).json({
             success: true,
-            message: "Operator retrieved successfully!",
-            data: operator,
+            message: "Operator details retrieved successfully!",
+            data: {
+                operator,
+                assignedRequests: requestsWithCustomerDetails,
+                statistics: operatorStatistics,
+            },
         });
     } catch (error) {
         next(error);

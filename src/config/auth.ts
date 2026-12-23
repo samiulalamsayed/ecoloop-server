@@ -5,7 +5,7 @@ import { admin as adminPlugin, jwt } from "better-auth/plugins";
 import { ac, admin, operator, customer } from "./permissions.js";
 
 const client = new MongoClient(process.env.MONGODB_ATLAS!);
-const db = client.db();
+export const db = client.db();
 
 export const auth = betterAuth({
     database: mongodbAdapter(db, {

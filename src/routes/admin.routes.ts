@@ -4,9 +4,25 @@ import { auth } from "../config/auth.js";
 import authMiddleware from "../middlewares/auth.middleware.js";
 import roleMiddleware from "../middlewares/role.middleware.js";
 import { getAllWasteRequests, approveWasteRequest, rejectWasteRequest, } from "../controllers/waste-request.controller.js";
-
+import { getAdminDashboardStats, getAdminDashboardAnalytics, } from "../controllers/admin-dashboard.controller.js";
 
 const router = Router();
+
+// Get admin dashboard statistics
+router.get(
+    "/dashboard-stats",
+    authMiddleware,
+    roleMiddleware("admin"),
+    getAdminDashboardStats
+);
+
+// Get admin dashboard analytics
+router.get(
+    "/dashboard-analytics",
+    authMiddleware,
+    roleMiddleware("admin"),
+    getAdminDashboardAnalytics
+);
 
 // Get all waste requests
 router.get(

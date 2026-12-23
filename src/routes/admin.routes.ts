@@ -3,7 +3,14 @@ import { fromNodeHeaders } from "better-auth/node";
 import { auth } from "../config/auth.js";
 import authMiddleware from "../middlewares/auth.middleware.js";
 import roleMiddleware from "../middlewares/role.middleware.js";
-import { getAllWasteRequests, approveWasteRequest, rejectWasteRequest, } from "../controllers/waste-request.controller.js";
+import {
+    getAllWasteRequests,
+    getSingleWasteRequest,
+    approveWasteRequest,
+    rejectWasteRequest,
+    reassignWasteRequestOperator,
+    deleteWasteRequest,
+} from "../controllers/waste-request.controller.js";
 import { getAdminDashboardStats, getAdminDashboardAnalytics, } from "../controllers/admin-dashboard.controller.js";
 
 const router = Router();
@@ -32,6 +39,14 @@ router.get(
     getAllWasteRequests
 );
 
+// Get single waste request
+router.get(
+    "/waste-requests/:id",
+    authMiddleware,
+    roleMiddleware("admin"),
+    getSingleWasteRequest
+);
+
 // Approve waste request and assign operator
 router.patch(
     "/waste-requests/:id/approve",
@@ -46,6 +61,22 @@ router.patch(
     authMiddleware,
     roleMiddleware("admin"),
     rejectWasteRequest
+);
+
+// Reasign Operator
+router.patch(
+    "/waste-requests/:id/reassign",
+    authMiddleware,
+    roleMiddleware("admin"),
+    reassignWasteRequestOperator
+);
+
+// Delete Wate Request
+router.delete(
+    "/waste-requests/:id",
+    authMiddleware,
+    roleMiddleware("admin"),
+    deleteWasteRequest
 );
 
 // Change a user's role

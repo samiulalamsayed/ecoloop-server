@@ -4,12 +4,12 @@ import mongoose from "mongoose";
 import WasteRequest from "../models/waste-request.model.js";
 import WasteCategory from "../models/waste-category.model.js";
 import ServiceArea from "../models/service-area.model.js";
-import { auth } from "../config/auth.js";
+import { auth, db } from "../config/auth.js";
 import { fromNodeHeaders } from "better-auth/node";
 import Operator from "../models/operator.model.js";
 import cloudinary from "../config/cloudinary.js";
 
-// Get All Waste Requests
+// Get All Waste Requests with Global Search, Filters & Pagination
 export const getAllWasteRequests = async (
     req: Request,
     res: Response,
@@ -18,7 +18,6 @@ export const getAllWasteRequests = async (
     try {
         const {
             search,
-            customerName,
             status,
             paymentStatus,
             page = "1",
@@ -30,12 +29,35 @@ export const getAllWasteRequests = async (
 
         const filter: Record<string, any> = {};
 
-        // Search by Request Number
+        // Global Search
         if (typeof search === "string" && search.trim()) {
-            filter.requestNumber = {
+            const searchRegex = {
                 $regex: search.trim(),
                 $options: "i",
             };
+
+            // Search Customer by name, email or phone number
+            const customers = await db.collection("user").find({
+                $or: [
+                    { name: searchRegex },
+                    { email: searchRegex },
+                    { phoneNumber: searchRegex },
+                ],
+            }).project({ id: 1 }).toArray();
+
+            const customerIds = customers.map((customer) => customer.id);
+
+            // Search by Request Number OR Customer Information
+            filter.$or = [
+                {
+                    requestNumber: searchRegex,
+                },
+                {
+                    customer: {
+                        $in: customerIds,
+                    },
+                },
+            ];
         }
 
         // Filter by Request Status
@@ -48,31 +70,45 @@ export const getAllWasteRequests = async (
             filter.paymentStatus = paymentStatus.trim().toUpperCase();
         }
 
-        // Search by Customer Name
-        if (typeof customerName === "string" && customerName.trim()) {
-            const result = await auth.api.listUsers({
-                query: {
-                    searchValue: customerName.trim(),
-                    searchField: "name",
-                    searchOperator: "contains",
-                    limit: 1000,
-                },
-                headers: fromNodeHeaders(req.headers),
-            });
-
-            const customerIds = result.users.map((user) => user.id);
-
-            filter.customer = {
-                $in: customerIds,
-            };
-        }
-
         const totalRequests = await WasteRequest.countDocuments(filter);
 
         const wasteRequests = await WasteRequest.find(filter)
             .sort({ createdAt: -1 })
             .skip((currentPage - 1) * pageSize)
             .limit(pageSize);
+
+        // Get Customer Details
+        const customerIds = [
+            ...new Set(wasteRequests.map((request) => request.customer)),
+        ];
+
+        const customerObjectIds = customerIds
+            .filter((id) => mongoose.Types.ObjectId.isValid(id))
+            .map((id) => new mongoose.Types.ObjectId(id));
+
+        const customers = await db.collection("user").find({
+            _id: { $in: customerObjectIds },
+        }).project({
+            name: 1,
+            email: 1,
+            phoneNumber: 1,
+        }).toArray();
+
+        const customerMap = new Map(
+            customers.map((customer) => [
+                customer._id.toString(),
+                {
+                    name: customer.name,
+                    email: customer.email,
+                    phoneNumber: customer.phoneNumber || "",
+                },
+            ])
+        );
+
+        const requestsWithCustomerDetails = wasteRequests.map((request) => ({
+            ...request.toObject(),
+            customerDetails: customerMap.get(request.customer) || null,
+        }));
 
         res.status(200).json({
             success: true,
@@ -83,7 +119,83 @@ export const getAllWasteRequests = async (
                 totalRequests,
                 pageSize,
             },
-            data: wasteRequests,
+            data: requestsWithCustomerDetails,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// Get Single Waste Request (Admin)
+export const getSingleWasteRequest = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const { id } = req.params;
+
+        if (
+            typeof id !== "string" ||
+            !mongoose.Types.ObjectId.isValid(id)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid request ID!",
+            });
+        }
+
+        const wasteRequest = await WasteRequest.findById(id);
+
+        if (!wasteRequest) {
+            return res.status(404).json({
+                success: false,
+                message: "Waste request not found!",
+            });
+        }
+
+        // Get Customer information
+        const customer = await auth.api.getUser({
+            query: {
+                id: wasteRequest.customer,
+            },
+            headers: fromNodeHeaders(req.headers),
+        });
+
+        // Get Assigned Operator information
+        let assignedOperator = null;
+
+        if (wasteRequest.assignedOperator) {
+            const operator = await auth.api.getUser({
+                query: {
+                    id: wasteRequest.assignedOperator,
+                },
+                headers: fromNodeHeaders(req.headers),
+            });
+
+            if (operator) {
+                assignedOperator = {
+                    id: operator.id,
+                    name: operator.name,
+                    email: operator.email,
+                };
+            }
+        }
+
+        res.status(200).json({
+            success: true,
+            message: "Waste request retrieved successfully!",
+            data: {
+                ...wasteRequest.toObject(),
+                customer: customer
+                    ? {
+                        id: customer.id,
+                        name: customer.name,
+                        email: customer.email,
+                    }
+                    : null,
+                assignedOperator,
+            },
         });
     } catch (error) {
         next(error);
@@ -470,6 +582,102 @@ export const approveWasteRequest = async (
         res.status(200).json({
             success: true,
             message: "Waste request approved and operator assigned successfully!",
+            data: wasteRequest,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// Reassign Operator to Waste Request
+export const reassignWasteRequestOperator = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const { id } = req.params;
+        const { operatorId } = req.body;
+
+        if (
+            typeof id !== "string" ||
+            !mongoose.Types.ObjectId.isValid(id)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid request ID!",
+            });
+        }
+
+        if (
+            typeof operatorId !== "string" ||
+            !mongoose.Types.ObjectId.isValid(operatorId)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Valid operator ID is required!",
+            });
+        }
+
+        const wasteRequest = await WasteRequest.findById(id);
+
+        if (!wasteRequest) {
+            return res.status(404).json({
+                success: false,
+                message: "Waste request not found!",
+            });
+        }
+
+        if (
+            !["APPROVED", "SCHEDULED"].includes(wasteRequest.status)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Operator can only be reassigned before collection starts!",
+            });
+        }
+
+        const operator = await auth.api.listUsers({
+            query: {
+                filterField: "id",
+                filterValue: operatorId,
+                limit: 1,
+            },
+            headers: fromNodeHeaders(req.headers),
+        });
+
+        const selectedOperator = operator.users[0];
+
+        if (
+            !selectedOperator ||
+            selectedOperator.role !== "operator" ||
+            selectedOperator.banned
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Active operator not found!",
+            });
+        }
+
+        const activeOperator = await Operator.findOne({
+            userId: operatorId,
+            isActive: true,
+        });
+
+        if (!activeOperator) {
+            return res.status(400).json({
+                success: false,
+                message: "Operator is inactive or not registered!",
+            });
+        }
+
+        wasteRequest.assignedOperator = operatorId;
+
+        await wasteRequest.save();
+
+        return res.status(200).json({
+            success: true,
+            message: "Operator reassigned successfully!",
             data: wasteRequest,
         });
     } catch (error) {
@@ -912,5 +1120,62 @@ export const uploadCollectionProof = async (
             success: false,
             message: "Failed to upload collection proof image!",
         });
+    }
+};
+
+// Delete Waste Request (Admin)
+export const deleteWasteRequest = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const { id } = req.params;
+
+        if (
+            typeof id !== "string" ||
+            !mongoose.Types.ObjectId.isValid(id)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid request ID!",
+            });
+        }
+
+        const wasteRequest = await WasteRequest.findById(id);
+
+        if (!wasteRequest) {
+            return res.status(404).json({
+                success: false,
+                message: "Waste request not found!",
+            });
+        }
+
+        const hasCollectionRecord =
+            !!wasteRequest.collectionDate ||
+            !!wasteRequest.collectionProof ||
+            !!wasteRequest.items.some(
+                (item) => item.actualWeight !== undefined
+            );
+
+        const hasPaymentRecord =
+            wasteRequest.paymentStatus === "PAID";
+
+        if (hasCollectionRecord || hasPaymentRecord) {
+            return res.status(400).json({
+                success: false,
+                message:
+                    "Cannot delete a request with collection or payment records!",
+            });
+        }
+
+        await WasteRequest.findByIdAndDelete(id);
+
+        return res.status(200).json({
+            success: true,
+            message: "Waste request deleted successfully!",
+        });
+    } catch (error) {
+        next(error);
     }
 };

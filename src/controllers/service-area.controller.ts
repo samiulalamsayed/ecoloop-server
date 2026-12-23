@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import ServiceArea from "../models/service-area.model.js";
+import WasteRequest from "../models/waste-request.model.js";
 
 // Create Service Area
 export const createServiceArea = async (
@@ -120,9 +121,22 @@ export const deleteServiceArea = async (
             });
         }
 
+        // Check whether this area has existing collection requests
+        const hasRequests = await WasteRequest.exists({
+            city: area.name,
+        });
+
+        if (hasRequests) {
+            return res.status(400).json({
+                success: false,
+                message:
+                    "Cannot delete this service area because collection requests already exist!",
+            });
+        }
+
         await area.deleteOne();
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             message: "Service area deleted successfully!",
             data: area,

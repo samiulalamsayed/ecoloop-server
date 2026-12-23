@@ -164,7 +164,7 @@ const wasteRequestSchema = new Schema(
 
         paymentStatus: {
             type: String,
-            enum: ["UNPAID", "PAID", "FAILED", "CANCELLED"],
+            enum: ["UNPAID", "PENDING", "PAID", "FAILED"],
             default: "UNPAID",
         },
 

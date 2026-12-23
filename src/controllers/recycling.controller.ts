@@ -1,7 +1,29 @@
 import type { Request, Response, NextFunction } from "express";
 import mongoose from "mongoose";
 import WasteRequest from "../models/waste-request.model.js";
+import RecyclingCenter from "../models/recycling-center.model.js";
 
+// Get Active Recycling Centers
+export const getActiveRecyclingCenters = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const centers = await RecyclingCenter.find({
+            isActive: true,
+        }).select("name address");
+
+        return res.status(200).json({
+            success: true,
+            data: centers,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// Record Recycling Information
 export const recordRecycling = async (
     req: Request,
     res: Response,
@@ -12,6 +34,7 @@ export const recordRecycling = async (
         const { items } = req.body;
         const operatorId = res.locals.user.id;
 
+        // Validate Request ID
         if (
             typeof id !== "string" ||
             !mongoose.Types.ObjectId.isValid(id)
@@ -22,6 +45,7 @@ export const recordRecycling = async (
             });
         }
 
+        // Validate Items
         if (!Array.isArray(items) || items.length === 0) {
             return res.status(400).json({
                 success: false,
@@ -29,6 +53,7 @@ export const recordRecycling = async (
             });
         }
 
+        // Find Assigned Waste Request
         const wasteRequest = await WasteRequest.findOne({
             _id: id,
             assignedOperator: operatorId,
@@ -41,25 +66,30 @@ export const recordRecycling = async (
             });
         }
 
+        // Check Payment Status
         if (
             wasteRequest.status !== "PAID" ||
             wasteRequest.paymentStatus !== "PAID"
         ) {
             return res.status(400).json({
                 success: false,
-                message: "Recycling can only be recorded after successful payment!",
+                message:
+                    "Recycling can only be recorded after successful payment!",
             });
         }
 
+        // Check Items Length
         if (items.length !== wasteRequest.items.length) {
             return res.status(400).json({
                 success: false,
-                message: "Recycling information must be provided for every category!",
+                message:
+                    "Recycling information must be provided for every category!",
             });
         }
 
         const submittedCategories = new Set<string>();
 
+        // Validate Submitted Recycling Items
         for (const item of items) {
             if (
                 !item ||
@@ -74,10 +104,11 @@ export const recordRecycling = async (
             ) {
                 return res.status(400).json({
                     success: false,
-                    message: "Invalid recycling category or weight!",
+                    message: "Invalid recycling item data.",
                 });
             }
 
+            // Check Duplicate Categories
             if (submittedCategories.has(item.category)) {
                 return res.status(400).json({
                     success: false,
@@ -87,20 +118,39 @@ export const recordRecycling = async (
 
             submittedCategories.add(item.category);
 
+            // Validate Recycling Center
             if (
                 item.recyclingCenter !== undefined &&
                 item.recyclingCenter !== null &&
-                (
-                    typeof item.recyclingCenter !== "string" ||
-                    !mongoose.Types.ObjectId.isValid(item.recyclingCenter)
-                )
+                item.recyclingCenter !== ""
             ) {
-                return res.status(400).json({
-                    success: false,
-                    message: "Invalid recycling center ID!",
+                if (
+                    typeof item.recyclingCenter !== "string" ||
+                    !mongoose.Types.ObjectId.isValid(
+                        item.recyclingCenter
+                    )
+                ) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "Invalid recycling center ID!",
+                    });
+                }
+
+                const center = await RecyclingCenter.findOne({
+                    _id: item.recyclingCenter,
+                    isActive: true,
                 });
+
+                if (!center) {
+                    return res.status(400).json({
+                        success: false,
+                        message:
+                            "Selected recycling center does not exist or is inactive.",
+                    });
+                }
             }
 
+            // Validate Processing Notes
             if (
                 item.processingNotes !== undefined &&
                 typeof item.processingNotes !== "string"
@@ -112,6 +162,7 @@ export const recordRecycling = async (
             }
         }
 
+        // Process Every Waste Category
         for (const requestItem of wasteRequest.items) {
             const submittedItem = items.find(
                 (item) =>
@@ -121,10 +172,12 @@ export const recordRecycling = async (
             if (!submittedItem) {
                 return res.status(400).json({
                     success: false,
-                    message: "Recycling information is missing for a selected category!",
+                    message:
+                        "Recycling information is missing for a selected category!",
                 });
             }
 
+            // Check Actual Weight
             if (
                 requestItem.actualWeight === undefined ||
                 requestItem.actualWeight === null
@@ -135,6 +188,7 @@ export const recordRecycling = async (
                 });
             }
 
+            // Validate Total Processed Weight
             const totalProcessedWeight =
                 submittedItem.recyclableWeight +
                 submittedItem.nonRecyclableWeight;
@@ -150,6 +204,7 @@ export const recordRecycling = async (
                 });
             }
 
+            // Save Recycling Information
             requestItem.recyclableWeight =
                 submittedItem.recyclableWeight;
 
@@ -165,14 +220,17 @@ export const recordRecycling = async (
             requestItem.processingStatus = "PROCESSED";
         }
 
+        // Check All Categories Processed
         const allProcessed = wasteRequest.items.every(
             (item) => item.processingStatus === "PROCESSED"
         );
 
+        // Complete Waste Request
         if (allProcessed) {
             wasteRequest.status = "COMPLETED";
         }
 
+        // Save Waste Request
         await wasteRequest.save();
 
         return res.status(200).json({

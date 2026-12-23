@@ -29,21 +29,62 @@ export const createWasteCategory = async (
     }
 };
 
-// Get All Waste Categories
+// Get All Waste Categories with Search, Filter & Pagination
 export const getAllWasteCategories = async (
     req: Request,
     res: Response,
     next: NextFunction
 ) => {
     try {
-        const categories = await WasteCategory.find().sort({
-            createdAt: -1,
-        });
+        const {
+            search = "",
+            status = "all",
+            page = "1",
+            limit = "10",
+        } = req.query;
+
+        const currentPage = Math.max(1, Number(page) || 1);
+        const perPage = Math.max(1, Number(limit) || 10);
+        const skip = (currentPage - 1) * perPage;
+
+        // Search by category name and description
+        const query: Record<string, unknown> = {};
+
+        if (typeof search === "string" && search.trim()) {
+            query.$or = [
+                { name: { $regex: search.trim(), $options: "i" } },
+                { description: { $regex: search.trim(), $options: "i" } },
+            ];
+        }
+
+        // Filter by active status
+        if (status === "active") {
+            query.isActive = true;
+        } else if (status === "inactive") {
+            query.isActive = false;
+        }
+
+        const [categories, totalCategories] = await Promise.all([
+            WasteCategory.find(query)
+                .sort({ createdAt: -1 })
+                .skip(skip)
+                .limit(perPage),
+
+            WasteCategory.countDocuments(query),
+        ]);
 
         res.status(200).json({
             success: true,
             message: "Waste categories retrieved successfully!",
             data: categories,
+            pagination: {
+                currentPage,
+                perPage,
+                totalCategories,
+                totalPages: Math.ceil(totalCategories / perPage),
+                hasNextPage: currentPage * perPage < totalCategories,
+                hasPrevPage: currentPage > 1,
+            },
         });
     } catch (error) {
         next(error);

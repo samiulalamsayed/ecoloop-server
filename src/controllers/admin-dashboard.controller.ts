@@ -169,6 +169,42 @@ export const getAdminDashboardAnalytics = async (
             { $sort: { totalWeight: -1 } },
         ]);
 
+        // Recycled vs Non-Recycled Waste
+        const recyclingStats = await WasteRequest.aggregate([
+            { $unwind: "$items" },
+            {
+                $group: {
+                    _id: null,
+                    totalWaste: {
+                        $sum: { $ifNull: ["$items.actualWeight", 0] },
+                    },
+                    recycledWaste: {
+                        $sum: { $ifNull: ["$items.recyclableWeight", 0] },
+                    },
+                },
+            },
+            {
+                $project: {
+                    _id: 0,
+                    recycledWaste: 1,
+                    nonRecycledWaste: {
+                        $subtract: ["$totalWaste", "$recycledWaste"],
+                    },
+                },
+            },
+        ]);
+
+        // Collection Request Status Distribution
+        const requestStatusDistribution = await WasteRequest.aggregate([
+            {
+                $group: {
+                    _id: "$status",
+                    total: { $sum: 1 },
+                },
+            },
+            { $sort: { total: -1 } },
+        ]);
+
         res.status(200).json({
             success: true,
             message: "Admin dashboard analytics retrieved successfully!",
@@ -176,6 +212,11 @@ export const getAdminDashboardAnalytics = async (
                 monthlyRequests,
                 monthlyRevenue,
                 wasteCategoryDistribution,
+                recyclingStats: recyclingStats[0] ?? {
+                    recycledWaste: 0,
+                    nonRecycledWaste: 0,
+                },
+                requestStatusDistribution,
             },
         });
     } catch (error) {

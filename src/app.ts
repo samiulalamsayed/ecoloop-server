@@ -11,6 +11,7 @@ import wasteRequestRouter from "./routes/waste-request.routes.js";
 import operatorRouter from "./routes/operator.routes.js";
 import recyclingRoutes from "./routes/recycling.routes.js";
 import uploadRoutes from "./routes/upload.routes.js";
+import paymentRouter from "./routes/payment.routes.js";
 
 const app = express();
 
@@ -24,12 +25,14 @@ app.use(
 app.all("/api/auth/*splat", toNodeHandler(auth));
 
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
 app.use("/api/users", userRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/waste-categories", wasteCategoryRouter);
 app.use("/api/service-areas", serviceAreaRouter);
 app.use("/api/waste-requests", wasteRequestRouter);
+app.use("/api/payments", paymentRouter);
 app.use("/api/operators", operatorRouter);
 app.use("/api/recycling", recyclingRoutes);
 app.use("/api/uploads", uploadRoutes);

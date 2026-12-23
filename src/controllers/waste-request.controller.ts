@@ -480,7 +480,7 @@ export const cancelMyWasteRequest = async (
         }
 
         wasteRequest.status = "CANCELLED";
-        wasteRequest.paymentStatus = "CANCELLED";
+        wasteRequest.paymentStatus = "UNPAID";
 
         await wasteRequest.save();
 

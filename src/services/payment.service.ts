@@ -213,7 +213,7 @@ export const processVerifiedPayment = async (
 
 
 // Mark payment as failed after gateway confirmation
-const markPaymentFailed = async (
+export const markPaymentFailed = async (
     transactionId: string
 ): Promise<void> => {
     const session = await mongoose.startSession();

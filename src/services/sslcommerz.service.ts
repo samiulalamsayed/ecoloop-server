@@ -114,10 +114,17 @@ export const createPaymentSession = async (
         result.status !== "SUCCESS" ||
         !result.GatewayPageURL
     ) {
-        throw new Error(
+        // The gateway definitively rejected session creation (parsed
+        // FAILED response): no payable transaction exists at the
+        // gateway, unlike network/timeout errors above.
+        const error = new Error(
             result.failedreason ||
             "Payment session creation failed!"
-        );
+        ) as Error & { gatewayDefinitiveFailure?: boolean };
+
+        error.gatewayDefinitiveFailure = true;
+
+        throw error;
     }
 
     return result;

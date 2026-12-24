@@ -12,14 +12,35 @@ import {
 import {
     processVerifiedPayment,
     reconcilePendingPayment,
+    markPaymentFailed,
 } from "../services/payment.service.js";
 
 
 const getClientUrl = (): string =>
-    process.env.CLIENT_URL || "http://localhost:3000";
+    process.env.CLIENT_URL?.split(",")[0]?.trim().replace(/\/+$/, "") ||
+    "http://localhost:3000";
 
-const getServerUrl = (): string =>
-    process.env.SERVER_URL || "http://localhost:5000";
+const getServerUrl = (): string => {
+    const configured = process.env.SERVER_URL?.trim().replace(/\/+$/, "");
+    const productionUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL
+        ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+        : "";
+
+    // A localhost SERVER_URL can never receive gateway callbacks
+    // (success/fail/cancel/IPN) in a deployed environment, so fall
+    // back to the platform's production domain there.
+    if (
+        configured &&
+        !(
+            process.env.VERCEL_ENV &&
+            /localhost|127\.0\.0\.1/.test(configured)
+        )
+    ) {
+        return configured;
+    }
+
+    return productionUrl || configured || "http://localhost:5000";
+};
 
 
 // Handle failed and cancelled payment callbacks
@@ -272,7 +293,11 @@ export const initiatePayment = async (
     } catch (error) {
         /*
          * IMPORTANT:
-         * Do not mark the payment as FAILED here.
+         * Do not mark the payment as FAILED here, except when
+         * SSLCommerz definitively rejected session creation
+         * (parsed FAILED response): then no payable transaction
+         * exists at the gateway, so failing the record is safe
+         * and lets the customer retry.
          *
          * A network timeout or connection error does not
          * guarantee that SSLCommerz failed to create the
@@ -281,6 +306,19 @@ export const initiatePayment = async (
          * Keep the payment PENDING so it can be reconciled
          * using the transaction ID when the customer retries.
          */
+        if (
+            payment &&
+            (error as { gatewayDefinitiveFailure?: boolean })
+                ?.gatewayDefinitiveFailure
+        ) {
+            await markPaymentFailed(payment.transactionId).catch(
+                (markError) =>
+                    console.error(
+                        "Failed to mark rejected session as FAILED:",
+                        markError
+                    )
+            );
+        }
 
         next(error);
     }
@@ -435,7 +473,15 @@ export const paymentIPN = async (
         });
 
     } catch (error) {
-        next(error);
+        // Return a non-2xx JSON response so the gateway retries
+        // the IPN; never confirm payment without server-side
+        // validation succeeding first.
+        console.error("IPN processing failed:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Payment verification failed!",
+        });
     }
 };
 

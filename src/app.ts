@@ -67,6 +67,15 @@ app.use("/api/recycling", recyclingRoutes);
 app.use("/api/uploads", uploadRoutes);
 app.use("/api/admin/payments", adminPaymentRoutes);
 
+// Root Route
+app.get("/", (req, res) => {
+    res.status(200).json({
+        success: true,
+        message: "EcoLoop API is running!",
+        data: null,
+    });
+});
+
 // Health Check
 app.get("/api/health", (req, res) => {
     res.status(200).json({

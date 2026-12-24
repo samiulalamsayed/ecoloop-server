@@ -56,6 +56,12 @@ const paymentSchema = new Schema(
             type: Schema.Types.Mixed,
         },
 
+        // Raw gateway-originated success/IPN callback body, stored
+        // on receipt so reconciliation can reuse it as evidence.
+        callbackResponse: {
+            type: Schema.Types.Mixed,
+        },
+
         paidAt: {
             type: Date,
         },

@@ -1,4 +1,13 @@
 const getGatewayBaseUrl = (): string => {
+    const override = process.env.SSLCOMMERZ_BASE_URL?.trim().replace(
+        /\/+$/,
+        ""
+    );
+
+    if (override) {
+        return override;
+    }
+
     const isLive = process.env.SSLCOMMERZ_IS_LIVE === "true";
 
     return isLive

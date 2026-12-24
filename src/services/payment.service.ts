@@ -43,46 +43,23 @@ type ProcessedPayment = {
     transactionId: string;
 };
 
+const amountsEqualInPaisa = (amountA: unknown, amountB: unknown): boolean => {
+    const numberA = Number(amountA);
+    const numberB = Number(amountB);
 
-// Verify and process successful payment
-export const processVerifiedPayment = async (
-    valId: string
+    return (
+        Number.isFinite(numberA) &&
+        Number.isFinite(numberB) &&
+        Math.round(numberA * 100) === Math.round(numberB * 100)
+    );
+};
+
+
+// Finalize a validated payment transaction (idempotent)
+const finalizePaidPayment = async (
+    validation: GatewayValidation
 ): Promise<ProcessedPayment> => {
-    if (typeof valId !== "string" || !valId.trim()) {
-        throw new Error("Validation ID is required!");
-    }
-
-    const validation =
-        (await validatePayment(valId)) as GatewayValidation;
-
-    if (
-        !validation ||
-        !["VALID", "VALIDATED"].includes(
-            String(validation.status).toUpperCase()
-        )
-    ) {
-        throw new Error("Payment verification failed!");
-    }
-
-    if (
-        !validation.tran_id ||
-        !validation.val_id ||
-        validation.val_id !== valId ||
-        validation.amount === undefined ||
-        validation.amount === null ||
-        validation.currency?.toUpperCase() !== "BDT"
-    ) {
-        throw new Error("Invalid payment validation response!");
-    }
-
     const gatewayAmountNumber = Number(validation.amount);
-
-    if (
-        !Number.isFinite(gatewayAmountNumber) ||
-        gatewayAmountNumber <= 0
-    ) {
-        throw new Error("Invalid gateway payment amount!");
-    }
 
     const session = await mongoose.startSession();
 
@@ -213,6 +190,94 @@ export const processVerifiedPayment = async (
 };
 
 
+// Store raw gateway callback/IPN body as reconciliation evidence.
+// Best-effort: never block primary callback processing.
+export const storeGatewayCallbackEvidence = async (
+    transactionId: unknown,
+    body: unknown
+): Promise<void> => {
+    if (
+        typeof transactionId !== "string" ||
+        !transactionId.trim()
+    ) {
+        return;
+    }
+
+    try {
+        await Payment.updateOne(
+            { transactionId },
+            { $set: { callbackResponse: body } }
+        );
+    } catch (error) {
+        console.error(
+            "Failed to store gateway callback evidence:",
+            error
+        );
+    }
+};
+
+
+// Verify and process successful payment
+export const processVerifiedPayment = async (
+    valId: string
+): Promise<ProcessedPayment> => {
+    if (typeof valId !== "string" || !valId.trim()) {
+        throw new Error("Validation ID is required!");
+    }
+
+    const validation =
+        (await validatePayment(valId)) as GatewayValidation;
+
+    if (
+        !validation ||
+        !["VALID", "VALIDATED"].includes(
+            String(validation.status).toUpperCase()
+        )
+    ) {
+        throw new Error("Payment verification failed!");
+    }
+
+    if (
+        !validation.tran_id ||
+        !validation.val_id ||
+        validation.val_id !== valId ||
+        validation.amount === undefined ||
+        validation.amount === null ||
+        validation.currency?.toUpperCase() !== "BDT"
+    ) {
+        throw new Error("Invalid payment validation response!");
+    }
+
+    const gatewayAmountNumber = Number(validation.amount);
+
+    if (
+        !Number.isFinite(gatewayAmountNumber) ||
+        gatewayAmountNumber <= 0
+    ) {
+        throw new Error("Invalid gateway payment amount!");
+    }
+
+    // Persist the validated gateway evidence before finalizing so
+    // reconciliation can complete the PAID transition from stored
+    // evidence even if finalization fails here.
+    await Payment.updateOne(
+        {
+            transactionId: validation.tran_id,
+            status: "PENDING",
+        },
+        {
+            $set: {
+                validationId: validation.val_id,
+                bankTransactionId: validation.bank_tran_id,
+                gatewayResponse: validation,
+            },
+        }
+    );
+
+    return await finalizePaidPayment(validation);
+};
+
+
 // Mark payment as failed after gateway confirmation
 export const markPaymentFailed = async (
     transactionId: string
@@ -294,7 +359,9 @@ export const reconcilePendingPayment = async (
         // Check current database status first
         const currentPayment = await Payment.findOne({
             transactionId: payment.transactionId,
-        }).select("status transactionId amount");
+        }).select(
+            "status transactionId amount currency wasteRequest validationId gatewayResponse callbackResponse"
+        );
 
         if (!currentPayment) {
             return pendingResult;
@@ -312,6 +379,84 @@ export const reconcilePendingPayment = async (
 
         if (currentPayment.status !== "PENDING") {
             return pendingResult;
+        }
+
+        // Stored-evidence check first: gateway-originated success
+        // evidence already received and stored in MongoDB can
+        // resolve this payment without querying SSLCommerz again.
+        // The Payment amount alone is never proof; every evidence
+        // field is re-checked against this exact payment/request.
+        const wasteRequest = await WasteRequest.findById(
+            currentPayment.wasteRequest
+        ).select("finalFee");
+
+        const evidenceAmountMatches = (evidenceAmount: unknown) =>
+            amountsEqualInPaisa(evidenceAmount, currentPayment.amount) &&
+            !!wasteRequest &&
+            amountsEqualInPaisa(evidenceAmount, wasteRequest.finalFee);
+
+        // A) Stored validator evidence: written only after a
+        // successful gateway validation, so it can finalize PAID
+        // with no further gateway call.
+        const storedValidation = currentPayment.gatewayResponse as
+            | GatewayValidation
+            | undefined;
+
+        if (
+            storedValidation &&
+            typeof storedValidation === "object" &&
+            ["VALID", "VALIDATED"].includes(
+                String(storedValidation.status).toUpperCase()
+            ) &&
+            storedValidation.tran_id === payment.transactionId &&
+            !!storedValidation.val_id &&
+            storedValidation.val_id === currentPayment.validationId &&
+            String(storedValidation.currency).toUpperCase() === "BDT" &&
+            String(storedValidation.currency).toUpperCase() ===
+                String(currentPayment.currency).toUpperCase() &&
+            evidenceAmountMatches(storedValidation.amount)
+        ) {
+            const processedPayment = await finalizePaidPayment(
+                storedValidation
+            );
+
+            return {
+                status: processedPayment.status,
+                transactionId: processedPayment.transactionId,
+            };
+        }
+
+        // B) Stored callback/IPN evidence: gateway-originated body
+        // received earlier via success callback or IPN. Tran,
+        // amount and currency must all match this payment, then
+        // val_id is re-validated server-side inside
+        // processVerifiedPayment before PAID.
+        const callbackEvidence = currentPayment.callbackResponse as
+            | {
+                  tran_id?: unknown;
+                  val_id?: unknown;
+                  amount?: unknown;
+                  currency?: unknown;
+              }
+            | undefined;
+
+        if (
+            callbackEvidence &&
+            typeof callbackEvidence.val_id === "string" &&
+            callbackEvidence.val_id.trim() &&
+            callbackEvidence.tran_id === payment.transactionId &&
+            String(callbackEvidence.currency ?? "").toUpperCase() ===
+                "BDT" &&
+            evidenceAmountMatches(callbackEvidence.amount)
+        ) {
+            const processedPayment = await processVerifiedPayment(
+                callbackEvidence.val_id
+            );
+
+            return {
+                status: processedPayment.status,
+                transactionId: processedPayment.transactionId,
+            };
         }
 
         // Query SSLCommerz

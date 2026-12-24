@@ -13,6 +13,7 @@ import {
     processVerifiedPayment,
     reconcilePendingPayment,
     markPaymentFailed,
+    storeGatewayCallbackEvidence,
 } from "../services/payment.service.js";
 
 
@@ -238,9 +239,14 @@ export const initiatePayment = async (
             gateway: "SSLCOMMERZ",
         });
 
-        // Update request payment status
-        wasteRequest.paymentStatus = "PENDING";
-        await wasteRequest.save();
+        // Update request payment status. Use a direct update:
+        // reconciliation above may have changed paymentStatus in
+        // the database (e.g. to FAILED), so saving the stale
+        // in-memory document would silently write nothing.
+        await WasteRequest.updateOne(
+            { _id: wasteRequest._id },
+            { $set: { paymentStatus: "PENDING" } }
+        );
 
         const serverUrl = getServerUrl();
 
@@ -395,6 +401,9 @@ export const paymentSuccess = async (
             throw new Error("Validation ID is missing!");
         }
 
+        // Store gateway-originated evidence for reconciliation
+        await storeGatewayCallbackEvidence(req.body?.tran_id, req.body);
+
         // Verify payment directly with SSLCommerz
         const payment = await processVerifiedPayment(valId);
 
@@ -458,6 +467,9 @@ export const paymentIPN = async (
                 message: "Validation ID is missing!",
             });
         }
+
+        // Store gateway-originated evidence for reconciliation
+        await storeGatewayCallbackEvidence(req.body?.tran_id, req.body);
 
         // Verify payment using the same service
         // used by the success callback.

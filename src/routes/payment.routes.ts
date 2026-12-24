@@ -10,7 +10,12 @@ import {
     paymentIPN,
     getMyPayments,
     getMyPaymentDetails,
+    checkRequestPaymentStatus,
 } from "../controllers/payment.controller.js";
+
+import {
+    downloadPaymentReceipt,
+} from "../controllers/payment-receipt.controller.js";
 
 const router = Router();
 
@@ -22,6 +27,7 @@ router.post(
     initiatePayment
 );
 
+
 router.get(
     "/",
     jwtMiddleware,
@@ -30,10 +36,25 @@ router.get(
 );
 
 router.get(
+    "/:id/receipt",
+    jwtMiddleware,
+    roleMiddleware("customer"),
+    downloadPaymentReceipt
+);
+
+router.get(
     "/:id",
     jwtMiddleware,
     roleMiddleware("customer"),
     getMyPaymentDetails
+);
+
+// Check request payment status
+router.get(
+    "/request/:requestId/status",
+    jwtMiddleware,
+    roleMiddleware("customer"),
+    checkRequestPaymentStatus
 );
 
 // SSLCommerz callbacks

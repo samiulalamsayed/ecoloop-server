@@ -5,12 +5,84 @@ import { randomUUID } from "crypto";
 import WasteRequest from "../models/waste-request.model.js";
 import Payment from "../models/payment.model.js";
 
+import {
+    createPaymentSession,
+} from "../services/sslcommerz.service.js";
+
+import {
+    processVerifiedPayment,
+    reconcilePendingPayment,
+} from "../services/payment.service.js";
+
+
+const getClientUrl = (): string =>
+    process.env.CLIENT_URL || "http://localhost:3000";
+
+const getServerUrl = (): string =>
+    process.env.SERVER_URL || "http://localhost:5000";
+
+
+// Handle failed and cancelled payment callbacks
+const handleNonSuccessCallback = async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+    callbackStatus: "failed" | "cancelled"
+) => {
+    try {
+        const transactionId = req.body.tran_id;
+
+        if (
+            typeof transactionId !== "string" ||
+            !transactionId.trim()
+        ) {
+            return res.redirect(
+                `${getClientUrl()}/payment/result?status=pending`
+            );
+        }
+
+        const payment = await Payment.findOne({
+            transactionId,
+        });
+
+        if (!payment) {
+            return res.redirect(
+                `${getClientUrl()}/payment/result?status=${callbackStatus}`
+            );
+        }
+
+        // Reconcile with SSLCommerz before trusting
+        // the failed or cancelled callback.
+        if (payment.status === "PENDING") {
+            const result = await reconcilePendingPayment(payment);
+
+            return res.redirect(
+                `${getClientUrl()}/payment/result?status=${result.status.toLowerCase()}&transactionId=${encodeURIComponent(
+                    result.transactionId
+                )}`
+            );
+        }
+
+        // Always use the actual database status.
+        return res.redirect(
+            `${getClientUrl()}/payment/result?status=${payment.status.toLowerCase()}&transactionId=${encodeURIComponent(
+                payment.transactionId
+            )}`
+        );
+
+    } catch (error) {
+        next(error);
+    }
+};
+
+
+// Initiate payment
 export const initiatePayment = async (
     req: Request,
     res: Response,
     next: NextFunction
 ) => {
-    let payment: mongoose.Document | null = null;
+    let payment: mongoose.HydratedDocument<any> | null = null;
 
     try {
         const user = res.locals.user as {
@@ -44,7 +116,8 @@ export const initiatePayment = async (
             });
         }
 
-        // Payment is allowed only after final fee calculation
+        // Payment is only allowed after collection
+        // and final fee calculation.
         if (wasteRequest.status !== "AWAITING_PAYMENT") {
             return res.status(400).json({
                 success: false,
@@ -52,6 +125,7 @@ export const initiatePayment = async (
             });
         }
 
+        // Prevent duplicate successful payments
         if (
             wasteRequest.paymentStatus === "PAID" ||
             await Payment.exists({
@@ -59,21 +133,66 @@ export const initiatePayment = async (
                 status: "PAID",
             })
         ) {
-            return res.status(400).json({
+            return res.status(409).json({
                 success: false,
                 message: "This request has already been paid!",
             });
         }
 
-        const amount = wasteRequest.finalFee;
+        // Check existing pending payment
+        const pendingPayment = await Payment.findOne({
+            wasteRequest: wasteRequest._id,
+            customer: user.id,
+            status: "PENDING",
+        });
 
-        if (!amount || amount <= 0) {
+        if (pendingPayment) {
+            // Reconcile the previous transaction before
+            // creating another payment session.
+            const reconciledPayment =
+                await reconcilePendingPayment(pendingPayment);
+
+            if (reconciledPayment.status === "PAID") {
+                return res.status(409).json({
+                    success: false,
+                    message: "This request has already been paid!",
+                    data: {
+                        transactionId:
+                            reconciledPayment.transactionId,
+                    },
+                });
+            }
+
+            if (reconciledPayment.status === "PENDING") {
+                return res.status(409).json({
+                    success: false,
+                    message:
+                        "Your previous payment is still processing. Please try again later.",
+                    data: {
+                        transactionId:
+                            reconciledPayment.transactionId,
+                    },
+                });
+            }
+
+            // If previous payment is FAILED,
+            // a new payment session can be created.
+        }
+
+        // Validate final payment amount
+        const amount = Number(wasteRequest.finalFee);
+
+        if (
+            !Number.isFinite(amount) ||
+            amount <= 0
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid payment amount!",
             });
         }
 
+        // Validate gateway credentials
         const storeId = process.env.SSLCOMMERZ_STORE_ID;
         const storePassword = process.env.SSLCOMMERZ_STORE_PASSWORD;
 
@@ -84,15 +203,10 @@ export const initiatePayment = async (
             });
         }
 
-        const serverUrl =
-            process.env.SERVER_URL || "http://localhost:5000";
-
-        const clientUrl =
-            process.env.CLIENT_URL || "http://localhost:3000";
-
+        // Generate unique transaction ID
         const transactionId = `ECO-${randomUUID()}`;
 
-        // Create payment record
+        // Create payment record before contacting gateway
         payment = await Payment.create({
             wasteRequest: wasteRequest._id,
             customer: user.id,
@@ -103,13 +217,14 @@ export const initiatePayment = async (
             gateway: "SSLCOMMERZ",
         });
 
+        // Update request payment status
         wasteRequest.paymentStatus = "PENDING";
         await wasteRequest.save();
 
-        const paymentData = new URLSearchParams({
-            store_id: storeId,
-            store_passwd: storePassword,
-            total_amount: amount.toString(),
+        const serverUrl = getServerUrl();
+
+        const paymentData: Record<string, string> = {
+            total_amount: amount.toFixed(2),
             currency: "BDT",
             tran_id: transactionId,
 
@@ -134,34 +249,13 @@ export const initiatePayment = async (
             value_a: transactionId,
             value_b: wasteRequest._id.toString(),
             value_c: user.id,
-        });
+        };
 
         // Create SSLCommerz payment session
-        const gatewayResponse = await fetch(
-            "https://sandbox.sslcommerz.com/gwprocess/v4/api.php",
-            {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/x-www-form-urlencoded",
-                },
-                body: paymentData,
-            }
-        );
+        const gatewayData = await createPaymentSession(paymentData);
 
-        const gatewayData = await gatewayResponse.json();
-
-        if (
-            !gatewayResponse.ok ||
-            gatewayData.status !== "SUCCESS" ||
-            !gatewayData.GatewayPageURL
-        ) {
-            throw new Error(
-                gatewayData.failedreason ||
-                "Failed to create SSLCommerz payment session!"
-            );
-        }
-
-        payment.set("gatewayResponse", gatewayData);
+        // Store gateway response
+        payment.gatewayResponse = gatewayData;
         await payment.save();
 
         return res.status(200).json({
@@ -174,129 +268,80 @@ export const initiatePayment = async (
                 gatewayUrl: gatewayData.GatewayPageURL,
             },
         });
+
     } catch (error) {
-        if (payment) {
-            payment.set("status", "FAILED");
-            await payment.save();
-
-            const paymentRequestId = payment.get("wasteRequest");
-
-            await WasteRequest.findByIdAndUpdate(paymentRequestId, {
-                paymentStatus: "FAILED",
-            });
-        }
+        /*
+         * IMPORTANT:
+         * Do not mark the payment as FAILED here.
+         *
+         * A network timeout or connection error does not
+         * guarantee that SSLCommerz failed to create the
+         * payment session.
+         *
+         * Keep the payment PENDING so it can be reconciled
+         * using the transaction ID when the customer retries.
+         */
 
         next(error);
     }
 };
 
-// Verify payment directly with SSLCommerz
-const verifySSLCommerzPayment = async (valId: string) => {
-    const storeId = process.env.SSLCOMMERZ_STORE_ID;
-    const storePassword = process.env.SSLCOMMERZ_STORE_PASSWORD;
 
-    if (!storeId || !storePassword) {
-        throw new Error("SSLCommerz credentials are missing!");
+// Check customer's request payment status
+export const checkRequestPaymentStatus = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const user = res.locals.user as {
+            id: string;
+        };
+
+        const { requestId } = req.params;
+
+        if (
+            typeof requestId !== "string" ||
+            !mongoose.Types.ObjectId.isValid(requestId)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid request ID!",
+            });
+        }
+
+        const wasteRequest = await WasteRequest.findOne({
+            _id: requestId,
+            customer: user.id,
+        });
+
+        if (!wasteRequest) {
+            return res.status(404).json({
+                success: false,
+                message: "Waste request not found!",
+            });
+        }
+
+        // Status endpoint only reads database state.
+        // Gateway reconciliation happens when customer
+        // initiates payment again.
+
+        return res.status(200).json({
+            success: true,
+            message: "Payment status fetched successfully!",
+            data: {
+                requestStatus: wasteRequest.status,
+                paymentStatus: wasteRequest.paymentStatus,
+            },
+        });
+
+    } catch (error) {
+        next(error);
     }
-
-    const validationUrl = new URL(
-        "https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php"
-    );
-
-    validationUrl.searchParams.set("val_id", valId);
-    validationUrl.searchParams.set("store_id", storeId);
-    validationUrl.searchParams.set("store_passwd", storePassword);
-    validationUrl.searchParams.set("format", "json");
-
-    const response = await fetch(validationUrl.toString());
-
-    if (!response.ok) {
-        throw new Error("SSLCommerz validation request failed!");
-    }
-
-    return await response.json();
 };
 
 
-// Process verified payment
-const processVerifiedPayment = async (valId: string) => {
-    const validation = await verifySSLCommerzPayment(valId);
-
-    if (
-        !["VALID", "VALIDATED"].includes(validation.status)
-    ) {
-        throw new Error("Payment verification failed!");
-    }
-
-    const payment = await Payment.findOne({
-        transactionId: validation.tran_id,
-    });
-
-    if (!payment) {
-        throw new Error("Payment transaction not found!");
-    }
-
-    // Validate amount and currency
-    if (
-        Number(validation.amount).toFixed(2) !==
-        Number(payment.amount).toFixed(2) ||
-        validation.currency !== "BDT"
-    ) {
-        throw new Error("Payment amount or currency mismatch!");
-    }
-
-    // Idempotency: do not process an already paid transaction again
-    if (payment.status === "PAID") {
-        return payment;
-    }
-
-    if (payment.status !== "PENDING") {
-        throw new Error("This payment is no longer pending!");
-    }
-
-    const wasteRequest = await WasteRequest.findById(
-        payment.wasteRequest
-    );
-
-    if (!wasteRequest) {
-        throw new Error("Waste request not found!");
-    }
-
-    if (
-        wasteRequest.status !== "AWAITING_PAYMENT" ||
-        wasteRequest.paymentStatus !== "PENDING"
-    ) {
-        throw new Error("Waste request is not eligible for payment!");
-    }
-
-    // Prevent multiple successful payments for one request
-    const existingPaidPayment = await Payment.exists({
-        wasteRequest: payment.wasteRequest,
-        status: "PAID",
-    });
-
-    if (existingPaidPayment) {
-        throw new Error("This request has already been paid!");
-    }
-
-    payment.status = "PAID";
-    payment.validationId = validation.val_id;
-    payment.bankTransactionId = validation.bank_tran_id;
-    payment.set("gatewayResponse", validation);
-    payment.paidAt = new Date();
-
-    await payment.save();
-
-    wasteRequest.paymentStatus = "PAID";
-    wasteRequest.status = "PAID";
-
-    await wasteRequest.save();
-
-    return payment;
-};
-
-
-// Success Callback
+// Success callback
 export const paymentSuccess = async (
     req: Request,
     res: Response,
@@ -305,109 +350,59 @@ export const paymentSuccess = async (
     try {
         const valId = req.body.val_id;
 
-        if (!valId) {
+        if (
+            typeof valId !== "string" ||
+            !valId.trim()
+        ) {
             throw new Error("Validation ID is missing!");
         }
 
+        // Verify payment directly with SSLCommerz
         const payment = await processVerifiedPayment(valId);
 
-        const clientUrl =
-            process.env.CLIENT_URL || "http://localhost:3000";
-
         return res.redirect(
-            `${clientUrl}/payment/result?status=success&transactionId=${payment.transactionId}`
+            `${getClientUrl()}/payment/result?status=success&transactionId=${encodeURIComponent(
+                payment.transactionId
+            )}`
         );
+
     } catch (error) {
         next(error);
     }
 };
 
 
-// Failed Callback
+// Failed callback
 export const paymentFail = async (
     req: Request,
     res: Response,
     next: NextFunction
 ) => {
-    try {
-        const transactionId = req.body.tran_id;
-
-        if (transactionId) {
-            const payment = await Payment.findOne({
-                transactionId,
-            });
-
-            if (payment && payment.status === "PENDING") {
-                payment.status = "FAILED";
-                await payment.save();
-
-                await WasteRequest.findOneAndUpdate(
-                    {
-                        _id: payment.wasteRequest,
-                        paymentStatus: "PENDING",
-                    },
-                    {
-                        paymentStatus: "FAILED",
-                    }
-                );
-            }
-        }
-
-        const clientUrl =
-            process.env.CLIENT_URL || "http://localhost:3000";
-
-        return res.redirect(
-            `${clientUrl}/payment/result?status=failed`
-        );
-    } catch (error) {
-        next(error);
-    }
+    return handleNonSuccessCallback(
+        req,
+        res,
+        next,
+        "failed"
+    );
 };
 
 
-// Cancel Callback
+// Cancel callback
 export const paymentCancel = async (
     req: Request,
     res: Response,
     next: NextFunction
 ) => {
-    try {
-        const transactionId = req.body.tran_id;
-
-        if (transactionId) {
-            const payment = await Payment.findOne({
-                transactionId,
-            });
-
-            if (payment && payment.status === "PENDING") {
-                payment.status = "FAILED";
-                await payment.save();
-
-                await WasteRequest.findOneAndUpdate(
-                    {
-                        _id: payment.wasteRequest,
-                        paymentStatus: "PENDING",
-                    },
-                    {
-                        paymentStatus: "FAILED",
-                    }
-                );
-            }
-        }
-
-        const clientUrl =
-            process.env.CLIENT_URL || "http://localhost:3000";
-
-        return res.redirect(
-            `${clientUrl}/payment/result?status=cancelled`
-        );
-    } catch (error) {
-        next(error);
-    }
+    return handleNonSuccessCallback(
+        req,
+        res,
+        next,
+        "cancelled"
+    );
 };
 
 
-// IPN Callback
+// IPN callback
 export const paymentIPN = async (
     req: Request,
     res: Response,
@@ -416,58 +411,123 @@ export const paymentIPN = async (
     try {
         const valId = req.body.val_id;
 
-        if (!valId) {
+        if (
+            typeof valId !== "string" ||
+            !valId.trim()
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Validation ID is missing!",
             });
         }
 
-        await processVerifiedPayment(valId);
+        // Verify payment using the same service
+        // used by the success callback.
+        const payment = await processVerifiedPayment(valId);
 
         return res.status(200).json({
             success: true,
             message: "Payment verified successfully!",
+            data: {
+                transactionId: payment.transactionId,
+                status: payment.status,
+            },
         });
+
     } catch (error) {
         next(error);
     }
 };
 
-// Get logged-in customer's payment history
+
+// Customer payment history
 export const getMyPayments = async (
     req: Request,
     res: Response,
     next: NextFunction
 ) => {
     try {
-        const user = res.locals.user as { id: string };
+        const user = res.locals.user as {
+            id: string;
+        };
 
-        const payments = await Payment.find({
+        const page = Math.max(
+            1,
+            Number(req.query.page) || 1
+        );
+
+        const limit = Math.min(
+            50,
+            Math.max(
+                1,
+                Number(req.query.limit) || 10
+            )
+        );
+
+        const skip = (page - 1) * limit;
+
+        const filter = {
             customer: user.id,
-        })
-            .populate("wasteRequest", "requestNumber")
-            .sort({ createdAt: -1 })
-            .lean();
+        };
+
+        const [payments, total] = await Promise.all([
+            Payment.find(filter)
+                .select(
+                    [
+                        "transactionId",
+                        "wasteRequest",
+                        "amount",
+                        "currency",
+                        "status",
+                        "gateway",
+                        "bankTransactionId",
+                        "receiptNumber",
+                        "paidAt",
+                        "failedAt",
+                        "failureReason",
+                        "createdAt",
+                    ].join(" ")
+                )
+                .populate("wasteRequest", "requestNumber")
+                .sort({
+                    createdAt: -1,
+                })
+                .skip(skip)
+                .limit(limit)
+                .lean(),
+
+            Payment.countDocuments(filter),
+        ]);
 
         return res.status(200).json({
             success: true,
             message: "Payment history fetched successfully!",
             data: payments,
+            pagination: {
+                total,
+                page,
+                limit,
+                totalPages: Math.ceil(total / limit),
+            },
         });
+
     } catch (error) {
         next(error);
     }
 };
 
-// Get single payment details
+
+// Customer payment details
 export const getMyPaymentDetails = async (
     req: Request,
     res: Response,
     next: NextFunction
 ) => {
     try {
-        const user = res.locals.user as { id: string };
+        const user = res.locals.user as {
+            id: string;
+        };
+
         const { id } = req.params;
 
         if (
@@ -484,6 +544,24 @@ export const getMyPaymentDetails = async (
             _id: id,
             customer: user.id,
         })
+            .select(
+                [
+                    "transactionId",
+                    "wasteRequest",
+                    "amount",
+                    "currency",
+                    "status",
+                    "gateway",
+                    "validationId",
+                    "bankTransactionId",
+                    "receiptNumber",
+                    "paidAt",
+                    "failedAt",
+                    "failureReason",
+                    "createdAt",
+                    "updatedAt",
+                ].join(" ")
+            )
             .populate("wasteRequest", "requestNumber")
             .lean();
 
@@ -499,6 +577,7 @@ export const getMyPaymentDetails = async (
             message: "Payment details fetched successfully!",
             data: payment,
         });
+
     } catch (error) {
         next(error);
     }

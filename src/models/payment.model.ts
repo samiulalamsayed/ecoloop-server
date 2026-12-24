@@ -6,11 +6,13 @@ const paymentSchema = new Schema(
             type: Schema.Types.ObjectId,
             ref: "WasteRequest",
             required: true,
+            index: true,
         },
 
         customer: {
             type: String,
             required: true,
+            index: true,
         },
 
         transactionId: {
@@ -34,6 +36,7 @@ const paymentSchema = new Schema(
             type: String,
             enum: ["PENDING", "PAID", "FAILED"],
             default: "PENDING",
+            index: true,
         },
 
         gateway: {
@@ -56,11 +59,71 @@ const paymentSchema = new Schema(
         paidAt: {
             type: Date,
         },
+
+        failedAt: {
+            type: Date,
+        },
+
+        failureReason: {
+            type: String,
+        },
+
+        reconciliationLockId: {
+            type: String,
+            default: null,
+        },
+
+        reconciliationLockUntil: {
+            type: Date,
+            default: null,
+        },
+
+        receiptNumber: {
+            type: String,
+            unique: true,
+            sparse: true,
+        },
     },
     {
         timestamps: true,
     }
 );
+
+
+// Prevent multiple PENDING payments for the same request
+paymentSchema.index(
+    {
+        wasteRequest: 1,
+    },
+    {
+        unique: true,
+        partialFilterExpression: {
+            status: "PENDING",
+        },
+        name: "unique_pending_payment_per_request",
+    }
+);
+
+
+// Prevent multiple PAID payments for the same request
+paymentSchema.index(
+    {
+        wasteRequest: 1,
+    },
+    {
+        unique: true,
+        partialFilterExpression: {
+            status: "PAID",
+        },
+        name: "unique_paid_payment_per_request",
+    }
+);
+
+paymentSchema.index({
+    status: 1,
+    reconciliationLockUntil: 1,
+});
+
 
 const Payment = mongoose.model("Payment", paymentSchema);
 

@@ -915,7 +915,24 @@ export const recordWasteCollection = async (
 ) => {
     try {
         const { id } = req.params;
-        const { items, collectionProof, collectionNotes } = req.body;
+        const {
+            items,
+            collectionProof,
+            collectionNotes,
+            collectionDate,
+        } = req.body;
+
+        const actualCollectionDate = new Date(collectionDate);
+
+        if (
+            !collectionDate ||
+            Number.isNaN(actualCollectionDate.getTime())
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "A valid collection date is required!",
+            });
+        }
 
         const operatorId = res.locals.user.id;
 
@@ -1028,7 +1045,7 @@ export const recordWasteCollection = async (
 
         wasteRequest.collectionProof = collectionProof?.trim() || undefined;
         wasteRequest.collectionNotes = collectionNotes?.trim() || undefined;
-        wasteRequest.collectionDate = new Date();
+        wasteRequest.collectionDate = actualCollectionDate;
 
         const finalFee = wasteRequest.items.reduce(
             (total, item) => {

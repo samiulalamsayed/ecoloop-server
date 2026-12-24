@@ -1,14 +1,27 @@
 import mongoose from "mongoose";
 
-const connectDB = async () => {
-    try {
-        await mongoose.connect(process.env.MONGODB_ATLAS as string);
+let connectionPromise: Promise<typeof mongoose> | null = null;
 
-        console.log("MongoDB Connected Successfully!");
-    } catch (error) {
-        console.error("MongoDB Connection Failed:", error);
-        process.exit(1);
+const connectDB = async () => {
+    if (mongoose.connection.readyState === 1) {
+        return mongoose;
     }
+
+    if (!connectionPromise) {
+        connectionPromise = mongoose
+            .connect(process.env.MONGODB_ATLAS as string)
+            .then((connection) => {
+                console.log("MongoDB Connected Successfully!");
+                return connection;
+            })
+            .catch((error) => {
+                connectionPromise = null;
+                console.error("MongoDB Connection Failed:", error);
+                throw error;
+            });
+    }
+
+    return connectionPromise;
 };
 
 export default connectDB;

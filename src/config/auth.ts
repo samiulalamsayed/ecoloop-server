@@ -5,7 +5,15 @@ import { admin as adminPlugin, jwt } from "better-auth/plugins";
 import { ac, admin, operator, customer } from "./permissions.js";
 
 const client = new MongoClient(process.env.MONGODB_ATLAS!);
+
 export const db = client.db();
+
+const trustedOrigins = [
+    "http://localhost:3000",
+    ...(process.env.CLIENT_URL
+        ? process.env.CLIENT_URL.split(",").map((url) => url.trim())
+        : []),
+];
 
 export const auth = betterAuth({
     database: mongodbAdapter(db, {
@@ -13,7 +21,10 @@ export const auth = betterAuth({
     }),
 
     secret: process.env.BETTER_AUTH_SECRET,
+
     baseURL: process.env.BETTER_AUTH_URL,
+
+    trustedOrigins,
 
     user: {
         additionalFields: {
@@ -28,10 +39,6 @@ export const auth = betterAuth({
     emailAndPassword: {
         enabled: true,
     },
-
-    trustedOrigins: [
-        "http://localhost:3000",
-    ],
 
     socialProviders: {
         google: {

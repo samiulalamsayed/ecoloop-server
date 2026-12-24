@@ -85,8 +85,18 @@ const finalizePaidPayment = async (
                 return;
             }
 
-            if (payment.status !== "PENDING") {
-                throw new Error("Payment is no longer pending!");
+            // PENDING finalizes normally. FAILED may finalize only
+            // here, with fresh validator evidence in hand (e.g. a
+            // validated IPN arriving after reconciliation already
+            // marked this PROCESSING transaction FAILED): validated
+            // gateway evidence always wins, exactly once.
+            if (
+                payment.status !== "PENDING" &&
+                payment.status !== "FAILED"
+            ) {
+                throw new Error(
+                    "Payment is not eligible for finalization!"
+                );
             }
 
             // Verify stored amount
@@ -124,7 +134,7 @@ const finalizePaidPayment = async (
                     {
                         _id: payment.wasteRequest,
                         status: "AWAITING_PAYMENT",
-                        paymentStatus: "PENDING",
+                        paymentStatus: { $in: ["PENDING", "FAILED"] },
                     },
                     {
                         $set: {
@@ -149,7 +159,7 @@ const finalizePaidPayment = async (
                 await Payment.findOneAndUpdate(
                     {
                         _id: payment._id,
-                        status: "PENDING",
+                        status: payment.status,
                     },
                     {
                         $set: {
@@ -263,7 +273,7 @@ export const processVerifiedPayment = async (
     await Payment.updateOne(
         {
             transactionId: validation.tran_id,
-            status: "PENDING",
+            status: { $in: ["PENDING", "FAILED"] },
         },
         {
             $set: {
@@ -519,15 +529,24 @@ export const reconcilePendingPayment = async (
             };
         }
 
-        // Mark failed only after gateway confirmation.
-        // UNATTEMPTED (never attempted) and EXPIRED (session
-        // validity elapsed) are also definitive unsuccessful
-        // outcomes: no payment can complete on such a transaction,
-        // and no IPN will ever confirm it.
+        // Mark failed only after gateway confirmation. This point
+        // is reached only when no stored validated evidence exists
+        // (checked above), so PROCESSING without evidence also
+        // resolves as FAILED and the customer can retry instead of
+        // waiting indefinitely. UNATTEMPTED (never attempted) and
+        // EXPIRED (session validity elapsed) are likewise
+        // definitive unsuccessful outcomes. A later validated IPN
+        // for this transaction can still finalize PAID via
+        // processVerifiedPayment; PROCESSING itself is never
+        // trusted as success evidence.
         if (
-            ["FAILED", "CANCELLED", "UNATTEMPTED", "EXPIRED"].includes(
-                gatewayStatus
-            )
+            [
+                "FAILED",
+                "CANCELLED",
+                "UNATTEMPTED",
+                "EXPIRED",
+                "PROCESSING",
+            ].includes(gatewayStatus)
         ) {
             await markPaymentFailed(payment.transactionId);
 

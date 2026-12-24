@@ -21,6 +21,7 @@ type GatewayTransaction = {
     tran_id: string;
     status: string;
     val_id?: string;
+    amount?: string | number;
 };
 
 type GatewayTransactionResponse = {
@@ -293,7 +294,7 @@ export const reconcilePendingPayment = async (
         // Check current database status first
         const currentPayment = await Payment.findOne({
             transactionId: payment.transactionId,
-        }).select("status transactionId");
+        }).select("status transactionId amount");
 
         if (!currentPayment) {
             return pendingResult;
@@ -340,11 +341,30 @@ export const reconcilePendingPayment = async (
             transaction.status || ""
         ).toUpperCase();
 
-        // Verify successful transaction again
+        // Verify successful transaction again.
+        // Transaction-level evidence is required: this exact
+        // tran_id (matched above) must report a validated status
+        // and the exact stored amount for this payment. Amount
+        // matching alone never marks PAID; on a full match the
+        // val_id is still independently re-validated with the
+        // gateway validator API inside processVerifiedPayment.
         if (
             ["VALID", "VALIDATED"].includes(gatewayStatus) &&
             transaction.val_id
         ) {
+            const queriedAmount = Number(transaction.amount);
+            const storedAmount = Number(currentPayment.amount);
+
+            const amountMatches =
+                Number.isFinite(queriedAmount) &&
+                Number.isFinite(storedAmount) &&
+                Math.round(queriedAmount * 100) ===
+                    Math.round(storedAmount * 100);
+
+            if (!amountMatches) {
+                return pendingResult;
+            }
+
             const processedPayment =
                 await processVerifiedPayment(transaction.val_id);
 
@@ -354,9 +374,15 @@ export const reconcilePendingPayment = async (
             };
         }
 
-        // Mark failed only after gateway confirmation
+        // Mark failed only after gateway confirmation.
+        // UNATTEMPTED (never attempted) and EXPIRED (session
+        // validity elapsed) are also definitive unsuccessful
+        // outcomes: no payment can complete on such a transaction,
+        // and no IPN will ever confirm it.
         if (
-            ["FAILED", "CANCELLED"].includes(gatewayStatus)
+            ["FAILED", "CANCELLED", "UNATTEMPTED", "EXPIRED"].includes(
+                gatewayStatus
+            )
         ) {
             await markPaymentFailed(payment.transactionId);
 

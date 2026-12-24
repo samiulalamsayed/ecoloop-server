@@ -42,24 +42,6 @@ type ProcessedPayment = {
     transactionId: string;
 };
 
-// Abandoned gateway sessions stay PROCESSING forever. A pending
-// payment older than this is treated as expired so the customer
-// can retry instead of being blocked indefinitely.
-const PENDING_PAYMENT_EXPIRY_MS = 30 * 60 * 1000;
-
-const isStalePendingPayment = (createdAt: unknown): boolean => {
-    if (!createdAt) {
-        return false;
-    }
-
-    const createdTime = new Date(createdAt as string).getTime();
-
-    return (
-        Number.isFinite(createdTime) &&
-        Date.now() - createdTime > PENDING_PAYMENT_EXPIRY_MS
-    );
-};
-
 
 // Verify and process successful payment
 export const processVerifiedPayment = async (
@@ -232,8 +214,7 @@ export const processVerifiedPayment = async (
 
 // Mark payment as failed after gateway confirmation
 const markPaymentFailed = async (
-    transactionId: string,
-    failureReason: string = "Payment failed at gateway"
+    transactionId: string
 ): Promise<void> => {
     const session = await mongoose.startSession();
 
@@ -280,7 +261,8 @@ const markPaymentFailed = async (
                     $set: {
                         status: "FAILED",
                         failedAt: new Date(),
-                        failureReason,
+                        failureReason:
+                            "Payment failed at gateway",
                     },
                 },
                 { session }
@@ -311,7 +293,7 @@ export const reconcilePendingPayment = async (
         // Check current database status first
         const currentPayment = await Payment.findOne({
             transactionId: payment.transactionId,
-        }).select("status transactionId createdAt");
+        }).select("status transactionId");
 
         if (!currentPayment) {
             return pendingResult;
@@ -330,27 +312,6 @@ export const reconcilePendingPayment = async (
         if (currentPayment.status !== "PENDING") {
             return pendingResult;
         }
-
-        // Mark payment as failed and report the latest database status
-        const failAndReport = async (
-            reason?: string
-        ): Promise<ReconciliationResult> => {
-            await markPaymentFailed(payment.transactionId, reason);
-
-            const latestPayment = await Payment.findOne({
-                transactionId: payment.transactionId,
-            }).select("status transactionId");
-
-            return {
-                status:
-                    latestPayment?.status === "FAILED"
-                        ? "FAILED"
-                        : latestPayment?.status === "PAID"
-                            ? "PAID"
-                            : "PENDING",
-                transactionId: payment.transactionId,
-            };
-        };
 
         // Query SSLCommerz
         const result =
@@ -372,15 +333,6 @@ export const reconcilePendingPayment = async (
         );
 
         if (!transaction) {
-            // Gateway has no record of this transaction. Only expire
-            // it once it is stale, to avoid discarding a payment that
-            // is still being registered at the gateway.
-            if (isStalePendingPayment(currentPayment.createdAt)) {
-                return await failAndReport(
-                    "Payment session expired at gateway"
-                );
-            }
-
             return pendingResult;
         }
 
@@ -402,25 +354,25 @@ export const reconcilePendingPayment = async (
             };
         }
 
-        // Mark failed only after gateway confirmation, or when an
-        // abandoned PROCESSING/UNATTEMPTED session has gone stale.
-        // PROCESSING never resolves on its own when the customer
-        // abandons the gateway page, so without the expiry check
-        // the customer would be blocked from paying forever.
-        const gatewayConfirmedFailure = ["FAILED", "CANCELLED"].includes(
-            gatewayStatus
-        );
-        const isAbandonedStatus = ["PROCESSING", "UNATTEMPTED"].includes(
-            gatewayStatus
-        );
-        const isExpired = isStalePendingPayment(currentPayment.createdAt);
+        // Mark failed only after gateway confirmation
+        if (
+            ["FAILED", "CANCELLED"].includes(gatewayStatus)
+        ) {
+            await markPaymentFailed(payment.transactionId);
 
-        if (gatewayConfirmedFailure || (isAbandonedStatus && isExpired)) {
-            return await failAndReport(
-                gatewayConfirmedFailure
-                    ? undefined
-                    : "Payment session expired at gateway"
-            );
+            const latestPayment = await Payment.findOne({
+                transactionId: payment.transactionId,
+            }).select("status transactionId");
+
+            return {
+                status:
+                    latestPayment?.status === "FAILED"
+                        ? "FAILED"
+                        : latestPayment?.status === "PAID"
+                            ? "PAID"
+                            : "PENDING",
+                transactionId: payment.transactionId,
+            };
         }
 
         // Unknown or pending gateway status

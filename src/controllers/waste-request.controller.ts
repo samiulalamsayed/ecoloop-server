@@ -8,6 +8,7 @@ import { auth, db } from "../config/auth.js";
 import { fromNodeHeaders } from "better-auth/node";
 import Operator from "../models/operator.model.js";
 import cloudinary from "../config/cloudinary.js";
+import Payment from "../models/payment.model.js";
 
 // Get All Waste Requests with Global Search, Filters & Pagination
 export const getAllWasteRequests = async (
@@ -154,6 +155,14 @@ export const getSingleWasteRequest = async (
             });
         }
 
+        // Get related Payment information
+        const payment = await Payment.findOne({
+            wasteRequest: wasteRequest._id,
+        })
+            .sort({ createdAt: -1 })
+            .select("_id")
+            .lean();
+
         // Get Customer information
         const customer = await auth.api.getUser({
             query: {
@@ -187,6 +196,9 @@ export const getSingleWasteRequest = async (
             message: "Waste request retrieved successfully!",
             data: {
                 ...wasteRequest.toObject(),
+
+                paymentId: payment?._id.toString() ?? null,
+
                 customer: customer
                     ? {
                         id: customer.id,
@@ -194,6 +206,7 @@ export const getSingleWasteRequest = async (
                         email: customer.email,
                     }
                     : null,
+
                 assignedOperator,
             },
         });
@@ -405,7 +418,10 @@ export const getSingleMyWasteRequest = async (
         const user = res.locals.user;
         const id = req.params.id;
 
-        if (typeof id !== "string" || !mongoose.Types.ObjectId.isValid(id)) {
+        if (
+            typeof id !== "string" ||
+            !mongoose.Types.ObjectId.isValid(id)
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid request ID!",
@@ -424,10 +440,31 @@ export const getSingleMyWasteRequest = async (
             });
         }
 
+        // Get Assigned Operator Information
+        let assignedOperator = null;
+
+        if (wasteRequest.assignedOperator) {
+            const operator = await Operator.findOne({
+                userId: wasteRequest.assignedOperator,
+            }).select("fullName email phoneNumber");
+
+            if (operator) {
+                assignedOperator = {
+                    id: operator.userId,
+                    name: operator.fullName,
+                    email: operator.email,
+                    phoneNumber: operator.phoneNumber,
+                };
+            }
+        }
+
         res.status(200).json({
             success: true,
             message: "Waste request retrieved successfully!",
-            data: wasteRequest,
+            data: {
+                ...wasteRequest.toObject(),
+                assignedOperator,
+            },
         });
     } catch (error) {
         next(error);

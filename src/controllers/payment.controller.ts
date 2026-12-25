@@ -59,7 +59,7 @@ const handleNonSuccessCallback = async (
             !transactionId.trim()
         ) {
             return res.redirect(
-                `${getClientUrl()}/payment/result?status=pending`
+                `${getClientUrl()}/dashboard/payments/result?status=${callbackStatus}`
             );
         }
 
@@ -69,7 +69,9 @@ const handleNonSuccessCallback = async (
 
         if (!payment) {
             return res.redirect(
-                `${getClientUrl()}/payment/result?status=${callbackStatus}`
+                `${getClientUrl()}/dashboard/payments/result?status=${callbackStatus}&transactionId=${encodeURIComponent(
+                    transactionId
+                )}`
             );
         }
 
@@ -79,17 +81,17 @@ const handleNonSuccessCallback = async (
             const result = await reconcilePendingPayment(payment);
 
             return res.redirect(
-                `${getClientUrl()}/payment/result?status=${result.status.toLowerCase()}&transactionId=${encodeURIComponent(
+                `${getClientUrl()}/dashboard/payments/result?status=${result.status.toLowerCase()}&transactionId=${encodeURIComponent(
                     result.transactionId
-                )}`
+                )}&paymentId=${payment._id}`
             );
         }
 
         // Always use the actual database status.
         return res.redirect(
-            `${getClientUrl()}/payment/result?status=${payment.status.toLowerCase()}&transactionId=${encodeURIComponent(
+            `${getClientUrl()}/dashboard/payments/result?status=${payment.status.toLowerCase()}&transactionId=${encodeURIComponent(
                 payment.transactionId
-            )}`
+            )}&paymentId=${payment._id}`
         );
 
     } catch (error) {
@@ -408,7 +410,7 @@ export const paymentSuccess = async (
         const payment = await processVerifiedPayment(valId);
 
         return res.redirect(
-            `${getClientUrl()}/payment/result?status=success&transactionId=${encodeURIComponent(
+            `${getClientUrl()}/dashboard/payments/result?status=success&transactionId=${encodeURIComponent(
                 payment.transactionId
             )}`
         );

@@ -98,7 +98,6 @@ export const getAllPayments = async (
 };
 
 
-// Get payment details
 export const getAdminPaymentDetails = async (
     req: Request,
     res: Response,
@@ -137,7 +136,7 @@ export const getAdminPaymentDetails = async (
                     "updatedAt",
                 ].join(" ")
             )
-            .populate("wasteRequest")
+            .populate("wasteRequest", "requestNumber")
             .lean();
 
         if (!payment) {
@@ -147,12 +146,50 @@ export const getAdminPaymentDetails = async (
             });
         }
 
+        // Get customer information from Better Auth user collection
+        const collection = mongoose.connection.db!.collection("user");
+        const customerId = String(payment.customer);
+
+        const projection = {
+            projection: {
+                name: 1,
+                email: 1,
+                phoneNumber: 1,
+            },
+        };
+
+        let customer = null;
+
+        if (mongoose.Types.ObjectId.isValid(customerId)) {
+            customer = await collection.findOne(
+                { _id: new mongoose.Types.ObjectId(customerId) },
+                projection
+            );
+        }
+
+        if (!customer) {
+            customer = await collection.findOne(
+                { _id: customerId } as never,
+                projection
+            );
+        }
+
         return res.status(200).json({
             success: true,
             message: "Payment details fetched successfully!",
-            data: payment,
+            data: {
+                ...payment,
+                customer: customer
+                    ? {
+                        id: String(customer._id),
+                        name: customer.name || "Unknown Customer",
+                        email: customer.email || "Not available",
+                        phoneNumber:
+                            customer.phoneNumber || "Not available",
+                    }
+                    : null,
+            },
         });
-
     } catch (error) {
         next(error);
     }

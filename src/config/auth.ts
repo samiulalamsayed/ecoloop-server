@@ -4,7 +4,22 @@ import { MongoClient } from "mongodb";
 import { admin as adminPlugin, jwt } from "better-auth/plugins";
 import { ac, admin, operator, customer } from "./permissions.js";
 
-const client = new MongoClient(process.env.MONGODB_ATLAS!);
+const client = new MongoClient(process.env.MONGODB_ATLAS!, {
+    // Serverless instances must not each open a default
+    // 100-connection pool against Atlas, and server selection
+    // must fail fast instead of hanging until the driver
+    // topology times out.
+    maxPoolSize: 10,
+    minPoolSize: 0,
+    serverSelectionTimeoutMS: 5000,
+});
+
+// Start connecting at module load so cold-start auth operations
+// queue on an already-connecting client instead of beginning
+// connection setup (plus index creation) on first request.
+client.connect().catch((error) => {
+    console.error("Better Auth MongoDB connect failed:", error);
+});
 
 export const db = client.db();
 

@@ -9,7 +9,13 @@ const connectDB = async () => {
 
     if (!connectionPromise) {
         connectionPromise = mongoose
-            .connect(process.env.MONGODB_ATLAS as string)
+            .connect(process.env.MONGODB_ATLAS as string, {
+                // Serverless instances must not each open a default
+                // 100-connection pool against Atlas.
+                maxPoolSize: 10,
+                minPoolSize: 0,
+                serverSelectionTimeoutMS: 5000,
+            })
             .then((connection) => {
                 console.log("MongoDB Connected Successfully!");
                 return connection;

@@ -71,38 +71,45 @@ export const updateMyProfile = async (
         const userId = res.locals.user.id;
         const { name, phoneNumber } = req.body;
 
-        if (
-            typeof name !== "string" ||
-            !name.trim() ||
-            typeof phoneNumber !== "string"
-        ) {
+        if (typeof name !== "string" || !name.trim()) {
             return res.status(400).json({
                 success: false,
-                message: "Valid name and phone number are required!",
+                message: "Valid name is required!",
             });
         }
 
-        const normalizedName = name.trim();
-        const normalizedPhone = phoneNumber.trim();
+        const updateData: Record<string, unknown> = {
+            name: name.trim(),
+            updatedAt: new Date(),
+        };
 
-        if (
-            normalizedPhone &&
-            !/^01[3-9]\d{8}$/.test(normalizedPhone)
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: "Please enter a valid Bangladeshi phone number.",
-            });
+        if (phoneNumber !== undefined) {
+            if (typeof phoneNumber !== "string") {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid phone number!",
+                });
+            }
+
+            const normalizedPhone = phoneNumber.trim();
+
+            if (
+                normalizedPhone &&
+                !/^01[3-9]\d{8}$/.test(normalizedPhone)
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Please enter a valid Bangladeshi phone number.",
+                });
+            }
+
+            updateData.phoneNumber = normalizedPhone;
         }
 
         const result = await db.collection("user").updateOne(
             getUserFilter(userId),
             {
-                $set: {
-                    name: normalizedName,
-                    phoneNumber: normalizedPhone,
-                    updatedAt: new Date(),
-                },
+                $set: updateData,
             }
         );
 
@@ -117,15 +124,13 @@ export const updateMyProfile = async (
             success: true,
             message: "Profile updated successfully!",
             data: {
-                name: normalizedName,
-                phoneNumber: normalizedPhone,
+                name: name.trim(),
             },
         });
     } catch (error) {
         next(error);
     }
 };
-
 
 // Upload profile picture
 export const uploadMyProfileImage = async (

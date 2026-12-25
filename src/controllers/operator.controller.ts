@@ -506,6 +506,8 @@ export const deleteOperator = async (
     }
 };
 
+
+// Get Own Operator Profile
 export const getMyOperatorProfile = async (
     req: Request,
     res: Response,
@@ -523,9 +525,26 @@ export const getMyOperatorProfile = async (
             });
         }
 
+        // Find BetterAuth user by id or MongoDB _id
+        const userFilter = {
+            $or: [
+                { id: userId },
+                {
+                    $expr: {
+                        $eq: [{ $toString: "$_id" }, userId],
+                    },
+                },
+            ],
+        };
+
         const user = await db.collection("user").findOne(
-            { id: userId },
-            { projection: { image: 1 } }
+            userFilter,
+            {
+                projection: {
+                    image: 1,
+                    name: 1,
+                },
+            }
         );
 
         res.status(200).json({
@@ -541,6 +560,8 @@ export const getMyOperatorProfile = async (
     }
 };
 
+
+// Update Own Operator Profile
 export const updateMyOperatorProfile = async (
     req: Request,
     res: Response,
@@ -562,6 +583,7 @@ export const updateMyOperatorProfile = async (
             });
         }
 
+        const normalizedName = fullName.trim();
         const normalizedPhone = phoneNumber.trim();
 
         if (!/^01[3-9]\d{8}$/.test(normalizedPhone)) {
@@ -580,19 +602,37 @@ export const updateMyOperatorProfile = async (
             });
         }
 
-        operator.fullName = fullName.trim();
-        operator.phoneNumber = normalizedPhone;
+        const userFilter = {
+            $or: [
+                { id: userId },
+                {
+                    $expr: {
+                        $eq: [{ $toString: "$_id" }, userId],
+                    },
+                },
+            ],
+        };
 
-        await operator.save();
-
-        await db.collection("user").updateOne(
-            { id: userId },
+        const userUpdate = await db.collection("user").updateOne(
+            userFilter,
             {
                 $set: {
-                    name: fullName.trim(),
+                    name: normalizedName,
                 },
             }
         );
+
+        if (userUpdate.matchedCount === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "BetterAuth user not found!",
+            });
+        }
+
+        operator.fullName = normalizedName;
+        operator.phoneNumber = normalizedPhone;
+
+        await operator.save();
 
         res.status(200).json({
             success: true,
@@ -604,6 +644,8 @@ export const updateMyOperatorProfile = async (
     }
 };
 
+
+// Upload Operator Profile Picture
 export const uploadOperatorProfileImage = async (
     req: Request,
     res: Response,
@@ -628,6 +670,18 @@ export const uploadOperatorProfileImage = async (
             });
         }
 
+        const userFilter = {
+            $or: [
+                { id: userId },
+                {
+                    $expr: {
+                        $eq: [{ $toString: "$_id" }, userId],
+                    },
+                },
+            ],
+        };
+
+        // Upload image to Cloudinary
         const stream = cloudinary.uploader.upload_stream(
             {
                 folder: "ecoloop/operators",
@@ -642,14 +696,22 @@ export const uploadOperatorProfileImage = async (
                         });
                     }
 
-                    await db.collection("user").updateOne(
-                        { id: userId },
+                    // Save Cloudinary URL to BetterAuth user
+                    const updateResult = await db.collection("user").updateOne(
+                        userFilter,
                         {
                             $set: {
                                 image: result.secure_url,
                             },
                         }
                     );
+
+                    if (updateResult.matchedCount === 0) {
+                        return res.status(404).json({
+                            success: false,
+                            message: "BetterAuth user not found!",
+                        });
+                    }
 
                     res.status(200).json({
                         success: true,

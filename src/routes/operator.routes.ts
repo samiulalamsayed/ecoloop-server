@@ -10,6 +10,9 @@ import {
     updateOperator,
     toggleOperatorStatus,
     deleteOperator,
+    getMyOperatorProfile,
+    updateMyOperatorProfile,
+    uploadOperatorProfileImage,
 } from "../controllers/operator.controller.js";
 
 import {
@@ -52,6 +55,31 @@ router.patch(
     jwtMiddleware,
     roleMiddleware("operator"),
     recordWasteCollection
+);
+
+// Get Own Operator Profile
+router.get(
+    "/me",
+    jwtMiddleware,
+    roleMiddleware("operator"),
+    getMyOperatorProfile
+);
+
+// Update Own Operator Profile
+router.patch(
+    "/me",
+    jwtMiddleware,
+    roleMiddleware("operator"),
+    updateMyOperatorProfile
+);
+
+// Upload Operator Profile Picture
+router.patch(
+    "/me/image",
+    jwtMiddleware,
+    roleMiddleware("operator"),
+    upload.single("image"),
+    uploadOperatorProfileImage
 );
 
 // Get Operator list

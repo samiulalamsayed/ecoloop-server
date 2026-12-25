@@ -4,6 +4,8 @@ import { fromNodeHeaders } from "better-auth/node";
 import Operator from "../models/operator.model.js";
 import mongoose from "mongoose";
 import WasteRequest from "../models/waste-request.model.js";
+import { Readable } from "stream";
+import cloudinary from "../config/cloudinary.js";
 
 export const createOperator = async (
     req: Request,
@@ -499,6 +501,170 @@ export const deleteOperator = async (
             success: true,
             message: "Operator deleted successfully!",
         });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const getMyOperatorProfile = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const userId = res.locals.user.id;
+
+        const operator = await Operator.findOne({ userId });
+
+        if (!operator) {
+            return res.status(404).json({
+                success: false,
+                message: "Operator profile not found!",
+            });
+        }
+
+        const user = await db.collection("user").findOne(
+            { id: userId },
+            { projection: { image: 1 } }
+        );
+
+        res.status(200).json({
+            success: true,
+            message: "Operator profile retrieved successfully!",
+            data: {
+                operator,
+                image: user?.image || "",
+            },
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const updateMyOperatorProfile = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const userId = res.locals.user.id;
+        const { fullName, phoneNumber } = req.body;
+
+        if (
+            typeof fullName !== "string" ||
+            !fullName.trim() ||
+            typeof phoneNumber !== "string" ||
+            !phoneNumber.trim()
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Name and phone number are required!",
+            });
+        }
+
+        const normalizedPhone = phoneNumber.trim();
+
+        if (!/^01[3-9]\d{8}$/.test(normalizedPhone)) {
+            return res.status(400).json({
+                success: false,
+                message: "Please enter a valid Bangladeshi phone number.",
+            });
+        }
+
+        const operator = await Operator.findOne({ userId });
+
+        if (!operator) {
+            return res.status(404).json({
+                success: false,
+                message: "Operator profile not found!",
+            });
+        }
+
+        operator.fullName = fullName.trim();
+        operator.phoneNumber = normalizedPhone;
+
+        await operator.save();
+
+        await db.collection("user").updateOne(
+            { id: userId },
+            {
+                $set: {
+                    name: fullName.trim(),
+                },
+            }
+        );
+
+        res.status(200).json({
+            success: true,
+            message: "Profile updated successfully!",
+            data: operator,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const uploadOperatorProfileImage = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const userId = res.locals.user.id;
+
+        if (!req.file) {
+            return res.status(400).json({
+                success: false,
+                message: "Please select an image!",
+            });
+        }
+
+        const operator = await Operator.findOne({ userId });
+
+        if (!operator) {
+            return res.status(404).json({
+                success: false,
+                message: "Operator profile not found!",
+            });
+        }
+
+        const stream = cloudinary.uploader.upload_stream(
+            {
+                folder: "ecoloop/operators",
+                resource_type: "image",
+            },
+            async (error, result) => {
+                try {
+                    if (error || !result) {
+                        return res.status(500).json({
+                            success: false,
+                            message: "Profile image upload failed!",
+                        });
+                    }
+
+                    await db.collection("user").updateOne(
+                        { id: userId },
+                        {
+                            $set: {
+                                image: result.secure_url,
+                            },
+                        }
+                    );
+
+                    res.status(200).json({
+                        success: true,
+                        message: "Profile picture updated successfully!",
+                        data: {
+                            imageUrl: result.secure_url,
+                        },
+                    });
+                } catch (error) {
+                    next(error);
+                }
+            }
+        );
+
+        Readable.from(req.file.buffer).pipe(stream);
     } catch (error) {
         next(error);
     }

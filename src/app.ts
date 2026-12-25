@@ -14,6 +14,7 @@ import recyclingRoutes from "./routes/recycling.routes.js";
 import uploadRoutes from "./routes/upload.routes.js";
 import paymentRouter from "./routes/payment.routes.js";
 import adminPaymentRoutes from "./routes/admin-payment.routes.js";
+import notificationRoutes from "./routes/notification.routes.js";
 
 const app = express();
 
@@ -66,6 +67,7 @@ app.use("/api/operators", operatorRouter);
 app.use("/api/recycling", recyclingRoutes);
 app.use("/api/uploads", uploadRoutes);
 app.use("/api/admin/payments", adminPaymentRoutes);
+app.use("/api/notifications", notificationRoutes);
 
 // Root Route
 app.get("/", (req, res) => {

@@ -2,6 +2,46 @@ import type { Request, Response, NextFunction } from "express";
 import mongoose from "mongoose";
 import WasteRequest from "../models/waste-request.model.js";
 import RecyclingCenter from "../models/recycling-center.model.js";
+import { db } from "../config/auth.js";
+import { createNotifications } from "../utils/notification.js";
+
+// Notify Customer and Admins when recycling is completed
+const notifyRecyclingCompleted = async (
+    customerId: string,
+    requestId: string,
+    requestNumber: string
+) => {
+    try {
+        const admins = await db
+            .collection("user")
+            .find({ role: "admin" })
+            .project({ id: 1 })
+            .toArray();
+
+        const notifications = [
+            {
+                userId: customerId,
+                title: "Recycling Completed",
+                message: `Recycling for your collection request ${requestNumber} has been completed successfully.`,
+                type: "RECYCLING" as const,
+                link: `/customer/requests/${requestId}`,
+            },
+            ...admins
+                .filter((admin) => admin.id)
+                .map((admin) => ({
+                    userId: String(admin.id),
+                    title: "Recycling Completed",
+                    message: `Recycling has been completed for request ${requestNumber}.`,
+                    type: "RECYCLING" as const,
+                    link: `/admin/requests/${requestId}`,
+                })),
+        ];
+
+        await createNotifications(notifications);
+    } catch (error) {
+        console.error("Recycling notification error:", error);
+    }
+};
 
 // Get Active Recycling Centers
 export const getActiveRecyclingCenters = async (
@@ -232,6 +272,15 @@ export const recordRecycling = async (
 
         // Save Waste Request
         await wasteRequest.save();
+
+        // Notify Customer and Admins when all categories are processed
+        if (allProcessed) {
+            await notifyRecyclingCompleted(
+                String(wasteRequest.customer),
+                String(wasteRequest._id),
+                String(wasteRequest.requestNumber)
+            );
+        }
 
         return res.status(200).json({
             success: true,

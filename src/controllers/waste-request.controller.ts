@@ -9,6 +9,33 @@ import { fromNodeHeaders } from "better-auth/node";
 import Operator from "../models/operator.model.js";
 import cloudinary from "../config/cloudinary.js";
 import Payment from "../models/payment.model.js";
+import { createNotifications } from "../utils/notification.js";
+
+const notifyAdmins = async (
+    title: string,
+    message: string,
+    type: "REQUEST" | "PAYMENT" | "RECYCLING",
+    link: string
+) => {
+    const admins = await db.collection("user")
+        .find({ role: "admin" })
+        .project({ id: 1 })
+        .toArray();
+
+    const notifications = admins
+        .filter((admin) => admin.id)
+        .map((admin) => ({
+            userId: String(admin.id),
+            title,
+            message,
+            type,
+            link,
+        }));
+
+    if (notifications.length) {
+        await createNotifications(notifications);
+    }
+};
 
 // Get All Waste Requests with Global Search, Filters & Pagination
 export const getAllWasteRequests = async (
@@ -375,6 +402,17 @@ export const createWasteRequest = async (
             paymentStatus: "UNPAID",
         });
 
+        try {
+            await notifyAdmins(
+                "New Collection Request",
+                `A new collection request ${wasteRequest.requestNumber} has been submitted.`,
+                "REQUEST",
+                `/admin/requests/${wasteRequest._id}`
+            );
+        } catch (error) {
+            console.error("New request notification error:", error);
+        }
+
         return res.status(201).json({
             success: true,
             message: "Waste collection request created successfully!",
@@ -616,6 +654,27 @@ export const approveWasteRequest = async (
 
         await wasteRequest.save();
 
+        try {
+            await createNotifications([
+                {
+                    userId: wasteRequest.customer,
+                    title: "Request Approved",
+                    message: `Your collection request ${wasteRequest.requestNumber} has been approved.`,
+                    type: "APPROVAL",
+                    link: `/dashboard/requests/${wasteRequest._id}`,
+                },
+                {
+                    userId: selectedOperator.id,
+                    title: "New Request Assigned",
+                    message: `Collection request ${wasteRequest.requestNumber} has been assigned to you.`,
+                    type: "REQUEST",
+                    link: `/operator/requests/${wasteRequest._id}`,
+                },
+            ]);
+        } catch (error) {
+            console.error("Request approval notification error:", error);
+        }
+
         res.status(200).json({
             success: true,
             message: "Waste request approved and operator assigned successfully!",
@@ -772,6 +831,20 @@ export const rejectWasteRequest = async (
         wasteRequest.rejectionReason = rejectionReason.trim();
 
         await wasteRequest.save();
+
+        try {
+            await createNotifications([
+                {
+                    userId: wasteRequest.customer,
+                    title: "Request Rejected",
+                    message: `Your collection request ${wasteRequest.requestNumber} has been rejected. Reason: ${wasteRequest.rejectionReason}`,
+                    type: "REJECTION",
+                    link: `/dashboard/requests/${wasteRequest._id}`,
+                },
+            ]);
+        } catch (error) {
+            console.error("Request rejection notification error:", error);
+        }
 
         res.status(200).json({
             success: true,
@@ -934,6 +1007,34 @@ export const scheduleWastePickup = async (
 
         await wasteRequest.save();
 
+        try {
+            await createNotifications([
+                {
+                    userId: wasteRequest.customer,
+                    title: "Pickup Scheduled",
+                    message: `Your collection request ${wasteRequest.requestNumber} has been scheduled.`,
+                    type: "SCHEDULE",
+                    link: `/dashboard/requests/${wasteRequest._id}`,
+                },
+            ]);
+        } catch (error) {
+            console.error("Pickup schedule notification error:", error);
+        }
+
+        try {
+            await createNotifications([
+                {
+                    userId: wasteRequest.customer,
+                    title: "Pickup Scheduled",
+                    message: `Your collection request ${wasteRequest.requestNumber} has been scheduled.`,
+                    type: "SCHEDULE",
+                    link: `/dashboard/requests/${wasteRequest._id}`,
+                },
+            ]);
+        } catch (error) {
+            console.error("Pickup schedule notification error:", error);
+        }
+
         res.status(200).json({
             success: true,
             message: "Waste pickup scheduled successfully!",
@@ -1095,6 +1196,20 @@ export const recordWasteCollection = async (
         wasteRequest.status = "AWAITING_PAYMENT";
 
         await wasteRequest.save();
+
+        try {
+            await createNotifications([
+                {
+                    userId: wasteRequest.customer,
+                    title: "Waste Collected",
+                    message: `Waste collection for request ${wasteRequest.requestNumber} has been completed. Your final collection fee is ৳${wasteRequest.finalFee}.`,
+                    type: "COLLECTION",
+                    link: `/dashboard/requests/${wasteRequest._id}`,
+                },
+            ]);
+        } catch (error) {
+            console.error("Waste collection notification error:", error);
+        }
 
         res.status(200).json({
             success: true,

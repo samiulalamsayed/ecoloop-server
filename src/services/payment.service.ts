@@ -1,12 +1,50 @@
 import mongoose from "mongoose";
-
+import { db } from "../config/auth.js";
 import Payment from "../models/payment.model.js";
 import WasteRequest from "../models/waste-request.model.js";
-
+import { createNotifications } from "../utils/notification.js";
 import {
     validatePayment,
     queryTransaction,
 } from "./sslcommerz.service.js";
+
+const notifyPaymentCompleted = async (
+    customerId: string,
+    requestId: string,
+    requestNumber: string,
+    amount: number
+) => {
+    try {
+        const admins = await db
+            .collection("user")
+            .find({ role: "admin" })
+            .project({ id: 1 })
+            .toArray();
+
+        const notifications = [
+            {
+                userId: customerId,
+                title: "Payment Completed",
+                message: `Your payment of ৳${amount} for request ${requestNumber} has been completed successfully.`,
+                type: "PAYMENT" as const,
+                link: `/customer/requests/${requestId}`,
+            },
+            ...admins
+                .filter((admin) => admin.id)
+                .map((admin) => ({
+                    userId: String(admin.id),
+                    title: "Payment Completed",
+                    message: `Payment of ৳${amount} received for request ${requestNumber}.`,
+                    type: "PAYMENT" as const,
+                    link: `/admin/requests/${requestId}`,
+                })),
+        ];
+
+        await createNotifications(notifications);
+    } catch (error) {
+        console.error("Payment notification error:", error);
+    }
+};
 
 type GatewayValidation = {
     status: string;
@@ -65,8 +103,24 @@ const finalizePaidPayment = async (
 
     try {
         let processedPayment: ProcessedPayment | null = null;
+        const notificationState: {
+            shouldNotify: boolean;
+            data: {
+                customerId: string;
+                requestId: string;
+                requestNumber: string;
+                amount: number;
+            } | null;
+        } = {
+            shouldNotify: false,
+            data: null,
+        };
 
         await session.withTransaction(async () => {
+            // Reset these values whenever withTransaction retries the callback.
+            notificationState.shouldNotify = false;
+            notificationState.data = null;
+
             const payment = await Payment.findOne({
                 transactionId: validation.tran_id,
             }).session(session);
@@ -187,12 +241,28 @@ const finalizePaidPayment = async (
                 status: "PAID",
                 transactionId: updatedPayment.transactionId,
             };
+
+            // Notify only when this transaction performs the first PAID transition.
+            notificationState.shouldNotify = true;
+            notificationState.data = {
+                customerId: String(updatedPayment.customer),
+                requestId: String(updatedRequest._id),
+                requestNumber: String(updatedRequest.requestNumber),
+                amount: Number(updatedPayment.amount),
+            };
         });
 
         if (!processedPayment) {
             throw new Error("Payment processing failed!");
         }
-
+        if (notificationState.shouldNotify && notificationState.data) {
+            await notifyPaymentCompleted(
+                notificationState.data.customerId,
+                notificationState.data.requestId,
+                notificationState.data.requestNumber,
+                notificationState.data.amount
+            );
+        }
         return processedPayment;
     } finally {
         await session.endSession();
@@ -423,7 +493,7 @@ export const reconcilePendingPayment = async (
             storedValidation.val_id === currentPayment.validationId &&
             String(storedValidation.currency).toUpperCase() === "BDT" &&
             String(storedValidation.currency).toUpperCase() ===
-                String(currentPayment.currency).toUpperCase() &&
+            String(currentPayment.currency).toUpperCase() &&
             evidenceAmountMatches(storedValidation.amount)
         ) {
             const processedPayment = await finalizePaidPayment(
@@ -443,11 +513,11 @@ export const reconcilePendingPayment = async (
         // processVerifiedPayment before PAID.
         const callbackEvidence = currentPayment.callbackResponse as
             | {
-                  tran_id?: unknown;
-                  val_id?: unknown;
-                  amount?: unknown;
-                  currency?: unknown;
-              }
+                tran_id?: unknown;
+                val_id?: unknown;
+                amount?: unknown;
+                currency?: unknown;
+            }
             | undefined;
 
         if (
@@ -456,7 +526,7 @@ export const reconcilePendingPayment = async (
             callbackEvidence.val_id.trim() &&
             callbackEvidence.tran_id === payment.transactionId &&
             String(callbackEvidence.currency ?? "").toUpperCase() ===
-                "BDT" &&
+            "BDT" &&
             evidenceAmountMatches(callbackEvidence.amount)
         ) {
             const processedPayment = await processVerifiedPayment(
@@ -514,7 +584,7 @@ export const reconcilePendingPayment = async (
                 Number.isFinite(queriedAmount) &&
                 Number.isFinite(storedAmount) &&
                 Math.round(queriedAmount * 100) ===
-                    Math.round(storedAmount * 100);
+                Math.round(storedAmount * 100);
 
             if (!amountMatches) {
                 return pendingResult;

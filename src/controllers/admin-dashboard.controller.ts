@@ -205,6 +205,100 @@ export const getAdminDashboardAnalytics = async (
             { $sort: { total: -1 } },
         ]);
 
+        // Monthly Waste Collection (Last 6 Months)
+        const monthlyWaste = await WasteRequest.aggregate([
+            {
+                $match: {
+                    createdAt: {
+                        $gte: new Date(
+                            new Date().getFullYear(),
+                            new Date().getMonth() - 5,
+                            1
+                        ),
+                    },
+                },
+            },
+            { $unwind: "$items" },
+            {
+                $group: {
+                    _id: {
+                        year: { $year: "$createdAt" },
+                        month: { $month: "$createdAt" },
+                    },
+                    totalWeight: {
+                        $sum: { $ifNull: ["$items.actualWeight", 0] },
+                    },
+                },
+            },
+            { $sort: { "_id.year": 1, "_id.month": 1 } },
+        ]);
+
+        // Area-wise Collection Statistics (city stores area name)
+        const areaWiseStats = await WasteRequest.aggregate([
+            { $unwind: "$items" },
+            {
+                $group: {
+                    _id: "$city",
+                    requestIds: { $addToSet: "$_id" },
+                    totalWeight: {
+                        $sum: { $ifNull: ["$items.actualWeight", 0] },
+                    },
+                },
+            },
+            {
+                $project: {
+                    _id: 0,
+                    city: "$_id",
+                    totalRequests: { $size: "$requestIds" },
+                    totalWeight: 1,
+                },
+            },
+            { $sort: { totalWeight: -1 } },
+        ]);
+
+        // Recycling Center Performance
+        const recyclingCenterPerformance = await WasteRequest.aggregate([
+            { $unwind: "$items" },
+            {
+                $match: {
+                    "items.recyclingCenter": {
+                        $exists: true,
+                        $ne: null,
+                    },
+                },
+            },
+            {
+                $group: {
+                    _id: "$items.recyclingCenter",
+                    totalRecycled: {
+                        $sum: {
+                            $ifNull: ["$items.recyclableWeight", 0],
+                        },
+                    },
+                    processedItems: { $sum: 1 },
+                },
+            },
+            {
+                $lookup: {
+                    from: "recyclingcenters",
+                    localField: "_id",
+                    foreignField: "_id",
+                    as: "center",
+                },
+            },
+            { $unwind: "$center" },
+            {
+                $project: {
+                    _id: 0,
+                    centerId: "$_id",
+                    centerName: "$center.name",
+                    totalRecycled: 1,
+                    processedItems: 1,
+                },
+            },
+            { $sort: { totalRecycled: -1 } },
+        ]);
+
         res.status(200).json({
             success: true,
             message: "Admin dashboard analytics retrieved successfully!",
@@ -217,6 +311,9 @@ export const getAdminDashboardAnalytics = async (
                     nonRecycledWaste: 0,
                 },
                 requestStatusDistribution,
+                monthlyWaste,
+                areaWiseStats,
+                recyclingCenterPerformance,
             },
         });
     } catch (error) {

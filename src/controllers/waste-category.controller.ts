@@ -38,7 +38,7 @@ export const getAllWasteCategories = async (
     try {
         const {
             search = "",
-            status = "all",
+            status = "active",
             page = "1",
             limit = "10",
         } = req.query;

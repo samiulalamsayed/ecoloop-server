@@ -22,6 +22,13 @@ export const createOperator = async (
             });
         }
 
+        if (!/^01[3-9]\d{8}$/.test(phoneNumber.trim())) {
+            return res.status(400).json({
+                success: false,
+                message: "Please enter a valid Bangladeshi phone number.",
+            });
+        }
+
         const normalizedEmail = email.trim().toLowerCase();
 
         const existingOperator = await Operator.findOne({
@@ -318,6 +325,13 @@ export const updateOperator = async (
             });
         }
 
+        if (!/^01[3-9]\d{8}$/.test(phoneNumber.trim())) {
+            return res.status(400).json({
+                success: false,
+                message: "Please enter a valid Bangladeshi phone number.",
+            });
+        }
+
         const operator = await Operator.findById(id);
 
         if (!operator) {
@@ -401,6 +415,24 @@ export const toggleOperatorStatus = async (
             return res.status(404).json({
                 success: false,
                 message: "Operator not found!",
+            });
+        }
+
+        // Deactivation must also block sign-in (ban the auth
+        // user); activation unbans. Existing JWTs remain valid
+        // until expiry, but work endpoints check isActive.
+        if (isActive) {
+            await auth.api.unbanUser({
+                body: { userId: operator.userId },
+                headers: fromNodeHeaders(req.headers),
+            });
+        } else {
+            await auth.api.banUser({
+                body: {
+                    userId: operator.userId,
+                    banReason: "Deactivated by admin",
+                },
+                headers: fromNodeHeaders(req.headers),
             });
         }
 

@@ -19,13 +19,13 @@ const notifyAdmins = async (
 ) => {
     const admins = await db.collection("user")
         .find({ role: "admin" })
-        .project({ id: 1 })
+        .project({ _id: 1 })
         .toArray();
 
     const notifications = admins
-        .filter((admin) => admin.id)
+        .filter((admin) => admin._id)
         .map((admin) => ({
-            userId: String(admin.id),
+            userId: String(admin._id),
             title,
             message,
             type,
@@ -71,9 +71,11 @@ export const getAllWasteRequests = async (
                     { email: searchRegex },
                     { phoneNumber: searchRegex },
                 ],
-            }).project({ id: 1 }).toArray();
+            }).project({ _id: 1 }).toArray();
 
-            const customerIds = customers.map((customer) => customer.id);
+            const customerIds = customers.map((customer) =>
+                String(customer._id)
+            );
 
             // Search by Request Number OR Customer Information
             filter.$or = [
@@ -353,6 +355,21 @@ export const createWasteRequest = async (
             });
         }
 
+        // Validate estimated weights
+        for (const item of items) {
+            const estimatedWeight = Number(item.estimatedWeight);
+
+            if (
+                !Number.isFinite(estimatedWeight) ||
+                estimatedWeight <= 0
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Estimated weight must be greater than zero!",
+                });
+            }
+        }
+
         // Calculate estimated fee and prepare request items
         let estimatedFee = 0;
 
@@ -362,15 +379,6 @@ export const createWasteRequest = async (
             );
 
             const estimatedWeight = Number(item.estimatedWeight);
-
-            if (
-                !Number.isFinite(estimatedWeight) ||
-                estimatedWeight <= 0
-            ) {
-                throw new Error(
-                    "Estimated weight must be greater than zero!"
-                );
-            }
 
             const pricePerKg = category!.pricePerKg;
 
@@ -982,6 +990,16 @@ export const scheduleWastePickup = async (
             });
         }
 
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+
+        if (pickupDate < today) {
+            return res.status(400).json({
+                success: false,
+                message: "Pickup date cannot be in the past!",
+            });
+        }
+
         const wasteRequest = await WasteRequest.findOne({
             _id: id,
             assignedOperator: operatorId,
@@ -1001,25 +1019,23 @@ export const scheduleWastePickup = async (
             });
         }
 
+        const activeOperator = await Operator.findOne({
+            userId: operatorId,
+            isActive: true,
+        });
+
+        if (!activeOperator) {
+            return res.status(403).json({
+                success: false,
+                message: "Operator account is inactive!",
+            });
+        }
+
         wasteRequest.scheduledPickupDate = pickupDate;
         wasteRequest.scheduledTimeSlot = scheduledTimeSlot.trim();
         wasteRequest.status = "SCHEDULED";
 
         await wasteRequest.save();
-
-        try {
-            await createNotifications([
-                {
-                    userId: wasteRequest.customer,
-                    title: "Pickup Scheduled",
-                    message: `Your collection request ${wasteRequest.requestNumber} has been scheduled.`,
-                    type: "SCHEDULE",
-                    link: `/dashboard/requests/${wasteRequest._id}`,
-                },
-            ]);
-        } catch (error) {
-            console.error("Pickup schedule notification error:", error);
-        }
 
         try {
             await createNotifications([
@@ -1130,6 +1146,18 @@ export const recordWasteCollection = async (
             });
         }
 
+        const activeOperator = await Operator.findOne({
+            userId: operatorId,
+            isActive: true,
+        });
+
+        if (!activeOperator) {
+            return res.status(403).json({
+                success: false,
+                message: "Operator account is inactive!",
+            });
+        }
+
         // Validate actual weight for every selected category
         if (items.length !== wasteRequest.items.length) {
             return res.status(400).json({
@@ -1147,7 +1175,7 @@ export const recordWasteCollection = async (
                 !mongoose.Types.ObjectId.isValid(item.category) ||
                 typeof item.actualWeight !== "number" ||
                 !Number.isFinite(item.actualWeight) ||
-                item.actualWeight < 0
+                item.actualWeight <= 0
             ) {
                 return res.status(400).json({
                     success: false,
@@ -1193,6 +1221,11 @@ export const recordWasteCollection = async (
         );
 
         wasteRequest.finalFee = Number(finalFee.toFixed(2));
+
+        // Step 4: collection recorded -> COLLECTED
+        wasteRequest.status = "COLLECTED";
+
+        // Step 5: final fee calculated above -> AWAITING_PAYMENT
         wasteRequest.status = "AWAITING_PAYMENT";
 
         await wasteRequest.save();
@@ -1259,6 +1292,18 @@ export const uploadCollectionProof = async (
             });
         }
 
+        const activeOperator = await Operator.findOne({
+            userId: operatorId,
+            isActive: true,
+        });
+
+        if (!activeOperator) {
+            return res.status(403).json({
+                success: false,
+                message: "Operator account is inactive!",
+            });
+        }
+
         // Convert image buffer to Base64
         const imageBase64 = `data:${req.file.mimetype};base64,${req.file.buffer.toString("base64")}`;
 
@@ -1289,6 +1334,78 @@ export const uploadCollectionProof = async (
             success: false,
             message: "Failed to upload collection proof image!",
         });
+    }
+};
+
+// Cancel Waste Request (Admin, before collection)
+export const cancelAdminWasteRequest = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+) => {
+    try {
+        const { id } = req.params;
+
+        if (
+            typeof id !== "string" ||
+            !mongoose.Types.ObjectId.isValid(id)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid request ID!",
+            });
+        }
+
+        const wasteRequest = await WasteRequest.findById(id);
+
+        if (!wasteRequest) {
+            return res.status(404).json({
+                success: false,
+                message: "Waste request not found!",
+            });
+        }
+
+        if (
+            !["REQUESTED", "APPROVED", "SCHEDULED"].includes(
+                wasteRequest.status
+            )
+        ) {
+            return res.status(400).json({
+                success: false,
+                message:
+                    "This request can no longer be cancelled!",
+            });
+        }
+
+        wasteRequest.status = "CANCELLED";
+        wasteRequest.paymentStatus = "UNPAID";
+
+        await wasteRequest.save();
+
+        try {
+            await createNotifications([
+                {
+                    userId: wasteRequest.customer,
+                    title: "Request Cancelled",
+                    message: `Your collection request ${wasteRequest.requestNumber} has been cancelled by administration.`,
+                    type: "REQUEST",
+                    link: `/dashboard/requests/${wasteRequest._id}`,
+                },
+            ]);
+        } catch (error) {
+            console.error(
+                "Admin cancel notification error:",
+                error
+            );
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Waste request cancelled successfully!",
+            data: wasteRequest,
+        });
+    } catch (error) {
+        next(error);
     }
 };
 

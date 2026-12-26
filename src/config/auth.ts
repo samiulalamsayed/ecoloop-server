@@ -1,4 +1,5 @@
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { MongoClient } from "mongodb";
 import { admin as adminPlugin, jwt } from "better-auth/plugins";
@@ -53,6 +54,33 @@ export const auth = betterAuth({
 
     emailAndPassword: {
         enabled: true,
+        minPasswordLength: 8,
+        maxPasswordLength: 128,
+    },
+
+    databaseHooks: {
+        user: {
+            create: {
+                before: async (user) => {
+                    const phoneNumber = (
+                        user as { phoneNumber?: unknown }
+                    ).phoneNumber;
+
+                    if (
+                        phoneNumber !== undefined &&
+                        phoneNumber !== null &&
+                        phoneNumber !== "" &&
+                        (typeof phoneNumber !== "string" ||
+                            !/^01[3-9]\d{8}$/.test(phoneNumber.trim()))
+                    ) {
+                        throw new APIError("BAD_REQUEST", {
+                            message:
+                                "Please enter a valid Bangladeshi phone number.",
+                        });
+                    }
+                },
+            },
+        },
     },
 
     socialProviders: {

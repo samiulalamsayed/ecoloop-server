@@ -8,7 +8,11 @@ const fileFilter: multer.Options["fileFilter"] = (_req, file, cb) => {
     if (allowedTypes.includes(file.mimetype)) {
         cb(null, true);
     } else {
-        cb(new Error("Only JPEG, PNG, and WEBP images are allowed!"));
+        const error = new Error(
+            "Only JPEG, PNG, and WEBP images are allowed!"
+        ) as Error & { status?: number };
+        error.status = 400;
+        cb(error);
     }
 };
 

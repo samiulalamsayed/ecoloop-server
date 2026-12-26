@@ -87,4 +87,53 @@ app.get("/api/health", (req, res) => {
     });
 });
 
+// JSON 404 for unmatched routes
+app.use((req, res) => {
+    res.status(404).json({
+        success: false,
+        message: "Route not found!",
+    });
+});
+
+// JSON error handler: validation/multer errors are client errors
+// (400); explicit HTTP statuses on errors are honored; anything
+// else is a generic 500 without leaking internals.
+app.use(
+    (
+        err: Error & { status?: number; statusCode?: number },
+        req: express.Request,
+        res: express.Response,
+        next: express.NextFunction
+    ) => {
+        let status = err.status ?? err.statusCode ?? 500;
+
+        if (
+            err.name === "ValidationError" ||
+            err.name === "MulterError"
+        ) {
+            status = 400;
+        }
+
+        if (
+            typeof status !== "number" ||
+            status < 400 ||
+            status > 599
+        ) {
+            status = 500;
+        }
+
+        if (status >= 500) {
+            console.error(err);
+        }
+
+        res.status(status).json({
+            success: false,
+            message:
+                status === 500
+                    ? "Internal server error!"
+                    : err.message,
+        });
+    }
+);
+
 export default app;

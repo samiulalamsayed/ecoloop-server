@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import WasteRequest from "../models/waste-request.model.js";
 import RecyclingCenter from "../models/recycling-center.model.js";
 import { db } from "../config/auth.js";
+import Operator from "../models/operator.model.js";
 import { createNotifications } from "../utils/notification.js";
 
 // Notify Customer and Admins when recycling is completed
@@ -15,7 +16,7 @@ const notifyRecyclingCompleted = async (
         const admins = await db
             .collection("user")
             .find({ role: "admin" })
-            .project({ id: 1 })
+            .project({ _id: 1 })
             .toArray();
 
         const notifications = [
@@ -24,12 +25,12 @@ const notifyRecyclingCompleted = async (
                 title: "Recycling Completed",
                 message: `Recycling for your collection request ${requestNumber} has been completed successfully.`,
                 type: "RECYCLING" as const,
-                link: `/customer/requests/${requestId}`,
+                link: `/dashboard/requests/${requestId}`,
             },
             ...admins
-                .filter((admin) => admin.id)
+                .filter((admin) => admin._id)
                 .map((admin) => ({
-                    userId: String(admin.id),
+                    userId: String(admin._id),
                     title: "Recycling Completed",
                     message: `Recycling has been completed for request ${requestNumber}.`,
                     type: "RECYCLING" as const,
@@ -103,6 +104,18 @@ export const recordRecycling = async (
             return res.status(404).json({
                 success: false,
                 message: "Assigned waste request not found!",
+            });
+        }
+
+        const activeOperator = await Operator.findOne({
+            userId: operatorId,
+            isActive: true,
+        });
+
+        if (!activeOperator) {
+            return res.status(403).json({
+                success: false,
+                message: "Operator account is inactive!",
             });
         }
 

@@ -18,7 +18,7 @@ const notifyPaymentCompleted = async (
         const admins = await db
             .collection("user")
             .find({ role: "admin" })
-            .project({ id: 1 })
+            .project({ _id: 1 })
             .toArray();
 
         const notifications = [
@@ -27,12 +27,12 @@ const notifyPaymentCompleted = async (
                 title: "Payment Completed",
                 message: `Your payment of ৳${amount} for request ${requestNumber} has been completed successfully.`,
                 type: "PAYMENT" as const,
-                link: `/customer/requests/${requestId}`,
+                link: `/dashboard/requests/${requestId}`,
             },
             ...admins
-                .filter((admin) => admin.id)
+                .filter((admin) => admin._id)
                 .map((admin) => ({
-                    userId: String(admin.id),
+                    userId: String(admin._id),
                     title: "Payment Completed",
                     message: `Payment of ৳${amount} received for request ${requestNumber}.`,
                     type: "PAYMENT" as const,

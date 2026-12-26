@@ -1,4 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
+import { fromNodeHeaders } from "better-auth/node";
+import { auth } from "../config/auth.js";
 import ServiceArea from "../models/service-area.model.js";
 import WasteRequest from "../models/waste-request.model.js";
 
@@ -28,7 +30,38 @@ export const getAllServiceAreas = async (
     next: NextFunction
 ) => {
     try {
-        const areas = await ServiceArea.find().sort({ createdAt: -1 });
+        let effectiveStatus =
+            typeof req.query.status === "string"
+                ? req.query.status
+                : undefined;
+
+        if (!effectiveStatus) {
+            // Public callers only see active areas by default;
+            // signed-in admins see all areas for management.
+            try {
+                const session = await auth.api.getSession({
+                    headers: fromNodeHeaders(req.headers),
+                });
+                effectiveStatus =
+                    session?.user?.role === "admin"
+                        ? "all"
+                        : "active";
+            } catch {
+                effectiveStatus = "active";
+            }
+        }
+
+        const query: Record<string, unknown> = {};
+
+        if (effectiveStatus === "active") {
+            query.isActive = true;
+        } else if (effectiveStatus === "inactive") {
+            query.isActive = false;
+        }
+
+        const areas = await ServiceArea.find(query).sort({
+            createdAt: -1,
+        });
 
         res.status(200).json({
             success: true,

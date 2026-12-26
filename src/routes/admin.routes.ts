@@ -9,6 +9,7 @@ import {
     approveWasteRequest,
     rejectWasteRequest,
     reassignWasteRequestOperator,
+    cancelAdminWasteRequest,
     deleteWasteRequest,
 } from "../controllers/waste-request.controller.js";
 import { getAdminDashboardStats, getAdminDashboardAnalytics, } from "../controllers/admin-dashboard.controller.js";
@@ -69,6 +70,14 @@ router.patch(
     authMiddleware,
     roleMiddleware("admin"),
     reassignWasteRequestOperator
+);
+
+// Cancel Waste Request (Admin, before collection)
+router.patch(
+    "/waste-requests/:id/cancel",
+    authMiddleware,
+    roleMiddleware("admin"),
+    cancelAdminWasteRequest
 );
 
 // Delete Wate Request

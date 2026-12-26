@@ -142,7 +142,10 @@ export const initiatePayment = async (
 
         // Payment is only allowed after collection
         // and final fee calculation.
-        if (wasteRequest.status !== "AWAITING_PAYMENT") {
+        if (
+            wasteRequest.status !== "AWAITING_PAYMENT" &&
+            wasteRequest.status !== "COLLECTED"
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "This request is not ready for payment!",
@@ -247,7 +250,13 @@ export const initiatePayment = async (
         // in-memory document would silently write nothing.
         await WasteRequest.updateOne(
             { _id: wasteRequest._id },
-            { $set: { paymentStatus: "PENDING" } }
+            {
+                $set: {
+                    paymentStatus: "PENDING",
+                    // COLLECTED -> AWAITING_PAYMENT on payment start
+                    status: "AWAITING_PAYMENT",
+                },
+            }
         );
 
         const serverUrl = getServerUrl();
